@@ -182,10 +182,19 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ material_id: materialId, mode, count })
     }),
-  submitDictationAttempt: (sessionId: string, sentenceId: string, userText: string) =>
+  submitDictationAttempt: (
+    sessionId: string,
+    sentenceId: string,
+    userText: string,
+    translation = ''
+  ) =>
     request<DictationGrade>(`/api/dictation/sessions/${sessionId}/attempts`, {
       method: 'POST',
-      body: JSON.stringify({ sentence_id: sentenceId, user_text: userText })
+      body: JSON.stringify({
+        sentence_id: sentenceId,
+        user_text: userText,
+        translation
+      })
     }),
   dictationSessions: () =>
     request<DictationSessionSummary[]>('/api/dictation/sessions'),

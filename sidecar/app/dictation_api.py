@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, llm, shadow_review
 
 router = APIRouter(prefix="/api/dictation", tags=["dictation"])
 
@@ -181,6 +181,150 @@ def _cloze_segments(text: str, rng: random.Random) -> list[dict[str, Any]]:
     return segments or [{"text": text, "blank": False}]
 
 
+TRANSLATION_LEVEL_RANGES = {
+    "exact": (90, 100),
+    "good": (70, 89),
+    "partial": (40, 69),
+    "wrong": (0, 39),
+}
+TRANSLATION_LEVEL_ALIASES = {
+    "exact": "exact",
+    "完全正确": "exact",
+    "正确": "exact",
+    "good": "good",
+    "基本正确": "good",
+    "partial": "partial",
+    "部分正确": "partial",
+    "wrong": "wrong",
+    "理解错误": "wrong",
+    "错误": "wrong",
+    "完全错误": "wrong",
+    "完全不正确": "wrong",
+}
+
+
+def _parse_json_object(text: str) -> dict[str, Any]:
+    cleaned = (text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```[a-zA-Z]*\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start >= 0 and end > start:
+        cleaned = cleaned[start : end + 1]
+    try:
+        data = json.loads(cleaned)
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _translation_chat(messages: list[dict[str, str]], max_tokens: int = 450) -> str:
+    settings = shadow_review.llm_settings()
+    kwargs = {
+        "base_url": settings["base_url"],
+        "api_key": settings["api_key"],
+        "model": settings["model"],
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": 0.2,
+        "timeout": 60,
+    }
+    try:
+        return llm.chat(**kwargs, response_format={"type": "json_object"})
+    except llm.LLMError as exc:
+        lower = str(exc).lower()
+        if "response_format" in lower or "http 400" in lower:
+            return llm.chat(**kwargs)
+        raise
+
+
+def grade_translation(
+    sentence: str, translation: str
+) -> dict[str, Any] | None:
+    """Ask the configured LLM how well a Chinese translation conveys the sentence.
+
+    The level is the UI's main signal; the score is clamped into that level's
+    band so the two can never contradict each other.
+    """
+    if not shadow_review.llm_configured():
+        return None
+    prompt = f"""英文原句：{sentence}
+学习者的中文翻译：{translation}
+
+判断译文是否准确传达了原句意思。只评价“有没有听懂”，不评价中文文采、语序或同义表达。
+只输出一个 JSON 对象，不要 Markdown、不要额外文字：
+{{
+  "level": "exact" | "good" | "partial" | "wrong",
+  "score": 0-100,
+  "comment": "简体中文一两句点评：哪里对，哪里漏掉或译错",
+  "missing": ["遗漏或误解的关键信息，最多 3 条"],
+  "reference": "自然、准确的中文参考译文"
+}}
+
+标准（以“中文读者能否得到与原句相同的信息”为准，不要求逐字对应英语的时态、语态或冠词）：
+- exact 完全正确：人物、动作、时间、数量、关系等关键信息完整准确，允许不同的自然说法；例如把现在完成进行时译成“她在这家公司工作五年了”也算完全正确，90-100 分
+- good 基本正确：主要意思正确，只漏掉或模糊了次要细节，70-89 分
+- partial 部分正确：只理解了一部分，漏掉或误解了关键信息，40-69 分
+- wrong 理解错误：与原句意思不符或基本无关，0-39 分
+
+参考译文必须与英文原句对应，不要添加原文没有的信息。"""
+    try:
+        raw = _translation_chat(
+            [
+                {
+                    "role": "system",
+                    "content": "你是英语听力理解评分员，只输出 JSON。",
+                },
+                {"role": "user", "content": prompt},
+            ]
+        )
+    except Exception:  # noqa: BLE001 - grading is optional, never block submission
+        return None
+
+    data = _parse_json_object(raw)
+    if not data:
+        return None
+
+    raw_level = str(data.get("level") or "").strip().lower()
+    level = TRANSLATION_LEVEL_ALIASES.get(raw_level)
+    try:
+        score = int(round(float(data.get("score"))))
+    except (TypeError, ValueError):
+        score = None
+    if level is None and score is not None:
+        if score >= 90:
+            level = "exact"
+        elif score >= 70:
+            level = "good"
+        elif score >= 40:
+            level = "partial"
+        else:
+            level = "wrong"
+    level = level or "partial"
+    low, high = TRANSLATION_LEVEL_RANGES[level]
+    if score is None:
+        score = (low + high) // 2
+    score = max(low, min(high, score))
+
+    missing: list[str] = []
+    raw_missing = data.get("missing")
+    if isinstance(raw_missing, list):
+        for entry in raw_missing:
+            text = str(entry).strip()
+            if text and text not in missing:
+                missing.append(text)
+            if len(missing) >= 3:
+                break
+
+    return {
+        "level": level,
+        "score": score,
+        "comment": str(data.get("comment") or "").strip(),
+        "missing": missing,
+        "reference": str(data.get("reference") or "").strip(),
+    }
+
+
 def _session_summary(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
@@ -214,6 +358,7 @@ def _session_summary(row: Any) -> dict[str, Any]:
 
 def _session_payload(row: Any, include_items: bool = True) -> dict[str, Any]:
     payload = _session_summary(row)
+    payload["translation_available"] = shadow_review.llm_configured()
     if include_items:
         payload["items"] = json.loads(row["items_json"])
     return payload
@@ -479,6 +624,11 @@ def get_session(session_id: str) -> dict[str, Any]:
         item = dict(attempt)
         diff = json.loads(item.pop("diff_json"))
         errors = json.loads(item.pop("errors_json"))
+        translation_json = item.pop("translation_json", None)
+        item["translation_text"] = item.get("translation_text") or ""
+        item["translation_review"] = (
+            _parse_json_object(translation_json) if translation_json else None
+        )
         item["diff"] = diff
         item["errors"] = errors
         item["grade"] = {
@@ -502,6 +652,7 @@ def get_session(session_id: str) -> dict[str, Any]:
 class AttemptRequest(BaseModel):
     sentence_id: str
     user_text: str = ""
+    translation: str = Field(default="", max_length=1000)
 
 
 @router.post("/sessions/{session_id}/attempts")
@@ -521,19 +672,44 @@ def submit_attempt(session_id: str, payload: AttemptRequest) -> dict[str, Any]:
         if item is None:
             raise HTTPException(status_code=400, detail="这句话不属于本次默写")
 
-        user_text = payload.user_text.strip()
-        grade = grade_text(item["text"], user_text)
-        now = db.now_iso()
+        material_id = session["material_id"]
+        mode = session["mode"]
+        item_count = int(session["item_count"])
+        completed_at_before = session["completed_at"]
 
+    user_text = payload.user_text.strip()
+    translation = payload.translation.strip()
+    if mode != "full":
+        translation = ""
+
+    # Grade the Chinese meaning outside the DB connection: it is a network call
+    # and optional, so a failure must not block the dictation result.
+    translation_review: dict[str, Any] | None = None
+    translation_error: str | None = None
+    if translation:
+        if not shadow_review.llm_configured():
+            translation_error = "还没有配置 AI 服务，暂时无法点评翻译。"
+        else:
+            translation_review = grade_translation(item["text"], translation)
+            if translation_review is None:
+                translation_error = "翻译点评生成失败，请稍后重试。"
+
+    grade = grade_text(item["text"], user_text)
+    now = db.now_iso()
+
+    with db.get_conn() as conn:
         conn.execute(
             """
             INSERT INTO dictation_attempts
                 (id, session_id, material_id, sentence_id, sentence_text,
-                 user_text, accuracy, word_total, scored_total, word_correct,
+                 user_text, translation_text, translation_json,
+                 accuracy, word_total, scored_total, word_correct,
                  diff_json, errors_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(session_id, sentence_id) DO UPDATE SET
                 user_text = excluded.user_text,
+                translation_text = excluded.translation_text,
+                translation_json = excluded.translation_json,
                 accuracy = excluded.accuracy,
                 word_total = excluded.word_total,
                 scored_total = excluded.scored_total,
@@ -545,10 +721,16 @@ def submit_attempt(session_id: str, payload: AttemptRequest) -> dict[str, Any]:
             (
                 uuid.uuid4().hex,
                 session_id,
-                session["material_id"],
+                material_id,
                 item["sentence_id"],
                 item["text"],
                 user_text,
+                translation or None,
+                (
+                    json.dumps(translation_review, ensure_ascii=False)
+                    if translation_review
+                    else None
+                ),
                 grade["accuracy"],
                 grade["word_total"],
                 grade["scored_total"],
@@ -587,8 +769,8 @@ def submit_attempt(session_id: str, payload: AttemptRequest) -> dict[str, Any]:
         word_correct = int(aggregate["word_correct"])
         correct = int(aggregate["correct"])
         accuracy = (word_correct / scored_total) if scored_total else 0.0
-        completed_at = session["completed_at"]
-        if completed >= session["item_count"] and not completed_at:
+        completed_at = completed_at_before
+        if completed >= item_count and not completed_at:
             completed_at = now
             # Finishing this session supersedes any older unfinished ones.
             conn.execute(
@@ -635,5 +817,8 @@ def submit_attempt(session_id: str, payload: AttemptRequest) -> dict[str, Any]:
         "expected_punctuation": grade["expected_punctuation"],
         "actual_punctuation": grade["actual_punctuation"],
         "expected_text": item["text"],
+        "translation_text": translation,
+        "translation_review": translation_review,
+        "translation_error": translation_error,
         "session": _session_payload(updated, include_items=False),
     }

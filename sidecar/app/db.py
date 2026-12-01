@@ -297,6 +297,9 @@ def init_db() -> None:
         )
         _ensure_column(conn, "dictation_sessions", "last_active_at", "TEXT")
         _ensure_column(conn, "dictation_sessions", "draft_text", "TEXT")
+        # v1.0.8: the learner's Chinese meaning + AI review of it.
+        _ensure_column(conn, "dictation_attempts", "translation_text", "TEXT")
+        _ensure_column(conn, "dictation_attempts", "translation_json", "TEXT")
         _ensure_column(conn, "learning_progress", "position", "REAL")
         conn.execute(
             """

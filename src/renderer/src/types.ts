@@ -199,10 +199,21 @@ export interface DictationSessionSummary {
   last_active_at: string | null
   draft_text: string | null
   completed: boolean
+  translation_available?: boolean
 }
 
 export interface DictationSession extends DictationSessionSummary {
   items: DictationItem[]
+}
+
+export type DictationTranslationLevel = 'exact' | 'good' | 'partial' | 'wrong'
+
+export interface DictationTranslationReview {
+  level: DictationTranslationLevel
+  score: number
+  comment?: string
+  missing?: string[]
+  reference?: string
 }
 
 export interface DictationAttemptDetail {
@@ -212,6 +223,8 @@ export interface DictationAttemptDetail {
   sentence_id: string
   sentence_text: string
   user_text: string
+  translation_text?: string
+  translation_review?: DictationTranslationReview | null
   accuracy: number
   word_total: number
   word_correct: number
@@ -255,6 +268,9 @@ export interface DictationGrade {
   expected_punctuation: string
   actual_punctuation: string
   expected_text: string
+  translation_text?: string
+  translation_review?: DictationTranslationReview | null
+  translation_error?: string | null
   session: DictationSessionSummary
 }
 

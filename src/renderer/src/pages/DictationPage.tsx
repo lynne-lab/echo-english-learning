@@ -33,6 +33,7 @@ import type {
   DictationMode,
   DictationProgress,
   DictationSession,
+  DictationTranslationReview,
   DictionaryEntry,
   Material
 } from '../types'
@@ -45,6 +46,13 @@ const COUNT_OPTIONS = [
   { value: 0, label: '全部' }
 ]
 
+const TRANSLATION_LEVELS: Record<string, string> = {
+  exact: '完全正确',
+  good: '基本正确',
+  partial: '部分正确',
+  wrong: '理解错误'
+}
+
 // Reveal nothing about a sentence that has not been dictated yet: one row of
 // asterisks per word keeps the menu readable without leaking any letters.
 function maskSentence(text: string): string {
@@ -56,6 +64,9 @@ function maskSentence(text: string): string {
 function GradePanel({
   grade,
   userText,
+  translationText,
+  translationReview,
+  translationError,
   isLast,
   onNext,
   onReplay,
@@ -64,6 +75,9 @@ function GradePanel({
 }: {
   grade: DictationGrade
   userText: string
+  translationText: string
+  translationReview: DictationTranslationReview | null
+  translationError: string | null
   isLast: boolean
   onNext: () => void
   onReplay: () => void
@@ -93,6 +107,46 @@ function GradePanel({
         </div>
         <ErrorChips errors={grade.errors} />
       </div>
+
+      {translationText.trim() ? (
+        <div className="translation-review">
+          <div className="translation-head">
+            <span className="translation-label">中文理解</span>
+            {translationReview ? (
+              <>
+                <span className={`translation-level ${translationReview.level}`}>
+                  {TRANSLATION_LEVELS[translationReview.level] ?? '已评估'}
+                </span>
+                <span className="translation-score">
+                  {translationReview.score} 分
+                </span>
+              </>
+            ) : null}
+          </div>
+          <p className="translation-user">你的翻译：{translationText}</p>
+          {translationReview ? (
+            <>
+              {translationReview.comment ? (
+                <p className="translation-comment">{translationReview.comment}</p>
+              ) : null}
+              {translationReview.missing && translationReview.missing.length > 0 ? (
+                <p className="translation-missing">
+                  遗漏 / 误解：{translationReview.missing.join('；')}
+                </p>
+              ) : null}
+              {translationReview.reference ? (
+                <p className="translation-reference">
+                  参考译文：{translationReview.reference}
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p className="translation-note">
+              {translationError || '暂无翻译点评'}
+            </p>
+          )}
+        </div>
+      ) : null}
 
       <div className="diff-block">
         <span className="diff-label">
@@ -174,6 +228,10 @@ export default function DictationPage(): ReactElement {
   const [session, setSession] = useState<DictationSession | null>(null)
   const [index, setIndex] = useState(0)
   const [userText, setUserText] = useState('')
+  const [translationText, setTranslationText] = useState('')
+  const [translationReview, setTranslationReview] =
+    useState<DictationTranslationReview | null>(null)
+  const [translationError, setTranslationError] = useState<string | null>(null)
   const [grade, setGrade] = useState<DictationGrade | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [attempts, setAttempts] = useState<
@@ -238,6 +296,9 @@ export default function DictationPage(): ReactElement {
     setAttempts([])
     setIndex(0)
     setUserText('')
+    setTranslationText('')
+    setTranslationReview(null)
+    setTranslationError(null)
     setGrade(null)
     setResumeSettled(searchParams.get('new') === '1')
     manualStartRef.current = false
@@ -330,6 +391,9 @@ export default function DictationPage(): ReactElement {
         setUserText(
           draftMatchesIndex ? detail.draft_text ?? '' : attempt?.user_text ?? ''
         )
+        setTranslationText(attempt?.translation_text ?? '')
+        setTranslationReview(attempt?.translation_review ?? null)
+        setTranslationError(null)
         setGrade(attempt?.grade ?? null)
         setPhase('session')
       } finally {
@@ -584,6 +648,9 @@ export default function DictationPage(): ReactElement {
       setSession(nextSession)
       setIndex(0)
       setUserText('')
+      setTranslationText('')
+      setTranslationReview(null)
+      setTranslationError(null)
       setGrade(null)
       setAttempts([])
       closeWordPanel()
@@ -604,8 +671,12 @@ export default function DictationPage(): ReactElement {
       const result = await api.submitDictationAttempt(
         session.id,
         currentItem.sentence_id,
-        userText
+        userText,
+        translationText
       )
+      setTranslationText(result.translation_text ?? translationText)
+      setTranslationReview(result.translation_review ?? null)
+      setTranslationError(result.translation_error ?? null)
       setGrade(result)
       setAttempts((previous) => [
         ...previous.filter((attempt) => attempt.item.sentence_id !== currentItem.sentence_id),
@@ -633,6 +704,9 @@ export default function DictationPage(): ReactElement {
     closeWordPanel()
     setIndex(nextIndex)
     setUserText('')
+    setTranslationText('')
+    setTranslationReview(null)
+    setTranslationError(null)
     setGrade(null)
   }
 
@@ -647,6 +721,9 @@ export default function DictationPage(): ReactElement {
     }
     setIndex((value) => value + 1)
     setUserText('')
+    setTranslationText('')
+    setTranslationReview(null)
+    setTranslationError(null)
     setGrade(null)
   }
 
@@ -659,6 +736,9 @@ export default function DictationPage(): ReactElement {
     setAttempts([])
     setIndex(0)
     setUserText('')
+    setTranslationText('')
+    setTranslationReview(null)
+    setTranslationError(null)
     setGrade(null)
   }
 
@@ -1129,6 +1209,31 @@ export default function DictationPage(): ReactElement {
               }}
             />
           </label>
+          {mode === 'full' ? (
+            session.translation_available === false ? (
+              <p className="dictation-translation-off">
+                配置 AI 服务后，可以输入中文意思并获得理解点评。
+              </p>
+            ) : (
+              <label className="field dictation-translation-field">
+                <span>中文意思（可选）</span>
+                <textarea
+                  rows={2}
+                  value={translationText}
+                  onChange={(event) => setTranslationText(event.target.value)}
+                  disabled={Boolean(grade) || submitting}
+                  placeholder="听完后写下这句话的中文意思，AI 会判断你有没有理解正确…"
+                  onKeyDown={(event) => {
+                    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                      event.preventDefault()
+                      if (grade) next()
+                      else void submit()
+                    }
+                  }}
+                />
+              </label>
+            )
+          ) : null}
           <div className="input-actions">
             <span className="hint">Ctrl + Enter 提交</span>
             <button
@@ -1150,6 +1255,9 @@ export default function DictationPage(): ReactElement {
           <GradePanel
             grade={grade}
             userText={userText}
+            translationText={translationText}
+            translationReview={translationReview}
+            translationError={translationError}
             isLast={isLast}
             onNext={next}
             onReplay={() => playCurrent(true)}

@@ -1267,6 +1267,115 @@
   margin-top: 10px;
 }
 
+.dictation-translation-field {
+  margin-top: 12px;
+}
+
+.dictation-translation-field textarea {
+  min-height: 64px;
+  font-size: 14px;
+}
+
+.dictation-translation-off {
+  margin: 10px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.translation-review {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(9, 14, 22, 0.45);
+}
+
+.translation-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.translation-label {
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.translation-level {
+  padding: 1px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.translation-level.exact {
+  color: var(--success);
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+.translation-level.good {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: rgba(94, 234, 212, 0.28);
+}
+
+.translation-level.partial {
+  color: var(--warning);
+  background: rgba(251, 191, 36, 0.08);
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+.translation-level.wrong {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: rgba(251, 113, 133, 0.28);
+}
+
+.translation-score {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.translation-user {
+  margin: 0 0 6px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.translation-comment,
+.translation-missing {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.translation-missing {
+  color: var(--warning);
+}
+
+.translation-reference {
+  margin: 0;
+  color: var(--accent);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.translation-note {
+  margin: 0;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
 /* ---------- grading --------------------------- */
 
 .grade-panel {
