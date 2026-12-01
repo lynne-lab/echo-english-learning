@@ -21,8 +21,10 @@ import {
   X
 } from 'lucide-react'
 import { api, mediaUrl } from '../api'
+import Modal from '../components/Modal'
 import { useToast } from '../components/Toast'
-import type { ReviewCard, ReviewSummary } from '../types'
+import WordPanel from '../components/WordPanel'
+import type { DictionaryEntry, ReviewCard, ReviewSummary } from '../types'
 import { errorMessage, speakWord, stripWord } from '../utils'
 
 const STATE_LABELS: Record<string, string> = {
@@ -63,6 +65,28 @@ function highlightWord(text: string, word: string): ReactNode {
   }
 }
 
+/** English definitions are clickable: every word can be looked up and saved. */
+function renderDefinition(
+  text: string,
+  onWord: (word: string) => void
+): ReactNode {
+  return text.split(/([A-Za-z][A-Za-z'’-]*)/g).map((part, index) =>
+    /^[A-Za-z]/.test(part) ? (
+      <button
+        type="button"
+        className="word-token"
+        key={index}
+        onClick={() => onWord(part)}
+        title="点击查词并加入生词本"
+      >
+        {part}
+      </button>
+    ) : (
+      <span key={index}>{part}</span>
+    )
+  )
+}
+
 export default function ReviewPage(): ReactElement {
   const { push } = useToast()
   const [cards, setCards] = useState<ReviewCard[]>([])
@@ -76,14 +100,30 @@ export default function ReviewPage(): ReactElement {
   const [sessionRatings, setSessionRatings] = useState<number[]>([])
   const [playing, setPlaying] = useState(false)
   const [typed, setTyped] = useState('')
+  const [selectedWord, setSelectedWord] = useState<string | null>(null)
+  const [dictEntry, setDictEntry] = useState<DictionaryEntry | null>(null)
+  const [dictLoading, setDictLoading] = useState(false)
+  const [wordAdded, setWordAdded] = useState(false)
+  const [wordAdding, setWordAdding] = useState(false)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const stopAtRef = useRef<number | null>(null)
   const startedAtRef = useRef(Date.now())
   const autoPlayedRef = useRef<string | null>(null)
+  const lookupSeqRef = useRef(0)
 
   const current = cards[index] ?? null
   const done = index >= cards.length
+  const answerWord = current
+    ? current.occurrence?.surface || current.lemma
+    : ''
+  const hasTyped = typed.trim().length > 0
+  const spellingCorrect =
+    hasTyped &&
+    Boolean(answerWord) &&
+    stripWord(typed).toLowerCase() === stripWord(answerWord).toLowerCase()
+  // A wrong or empty spelling means the learner did not recall the word.
+  const spellingFailed = revealed && !spellingCorrect
 
   const loadQueue = useCallback(
     async (ahead = false): Promise<void> => {
@@ -253,6 +293,60 @@ export default function ReviewPage(): ReactElement {
     playWord(current)
   }
 
+  const closeWordPanel = (): void => {
+    lookupSeqRef.current += 1
+    setSelectedWord(null)
+    setDictEntry(null)
+    setDictLoading(false)
+    setWordAdded(false)
+    setWordAdding(false)
+  }
+
+  const handleWordClick = useCallback(async (raw: string): Promise<void> => {
+    const word = stripWord(raw)
+    if (!word) return
+    const seq = lookupSeqRef.current + 1
+    lookupSeqRef.current = seq
+    setSelectedWord(word)
+    setDictEntry(null)
+    setDictLoading(true)
+    setWordAdded(false)
+    setWordAdding(false)
+    try {
+      const entry = await api.lookup(word)
+      if (lookupSeqRef.current !== seq) return
+      setDictEntry(entry)
+      setWordAdded(Boolean(entry.in_wordbook))
+    } catch {
+      if (lookupSeqRef.current === seq) setDictEntry(null)
+    } finally {
+      if (lookupSeqRef.current === seq) setDictLoading(false)
+    }
+  }, [])
+
+  const handleAddWord = async (): Promise<void> => {
+    if (!selectedWord || wordAdding) return
+    setWordAdding(true)
+    try {
+      const result = await api.addWord(selectedWord, null)
+      setWordAdded(true)
+      setDictEntry((previous) =>
+        previous ? { ...previous, in_wordbook: true, word_id: result.id } : previous
+      )
+      window.dispatchEvent(new Event('echo:review-changed'))
+      push(
+        result.created
+          ? `已加入生词本：${result.lemma}`
+          : `已在生词本：${result.lemma}`,
+        'success'
+      )
+    } catch (addError) {
+      push(errorMessage(addError), 'error')
+    } finally {
+      setWordAdding(false)
+    }
+  }
+
   const rate = useCallback(
     async (rating: number): Promise<void> => {
       if (!current || submitting) return
@@ -298,13 +392,16 @@ export default function ReviewPage(): ReactElement {
         if (!revealed) setRevealed(true)
       } else if (event.code === 'KeyR') {
         playCurrent(true)
+      } else if (revealed && spellingFailed && event.code === 'Enter') {
+        event.preventDefault()
+        void rate(1)
       } else if (revealed && /^Digit[1-4]$/.test(event.code)) {
         void rate(Number(event.code.slice(-1)))
       }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [current, revealed, rate, playCurrent])
+  }, [current, revealed, spellingFailed, rate, playCurrent])
 
   if (loading) {
     return (
@@ -407,9 +504,6 @@ export default function ReviewPage(): ReactElement {
   const sentenceAudio = Boolean(occurrence && occurrence.audio_available !== false)
   const maskedText = occurrence ? maskWord(occurrence.context, word) : null
   const maskFailed = occurrence ? maskedText === occurrence.context : false
-  const hasTyped = typed.trim().length > 0
-  const spellingCorrect =
-    hasTyped && stripWord(typed).toLowerCase() === stripWord(word).toLowerCase()
   const progress = cards.length > 0 ? (index / cards.length) * 100 : 0
 
   const revealAnswer = (): void => {
@@ -473,9 +567,19 @@ export default function ReviewPage(): ReactElement {
                 {revealed ? occurrence.context : maskedText}
               </p>
             ) : (
-              <p className="review-context muted">
-                这个词没有关联原句，改为播放单词发音。
-              </p>
+              <>
+                <p className="review-context muted">
+                  这个词没有关联原句，改为播放单词发音。
+                </p>
+                <div className="review-listen-definition">
+                  <span className="review-definition-label">英文释义</span>
+                  {current.definition ? (
+                    <p>{renderDefinition(current.definition, handleWordClick)}</p>
+                  ) : (
+                    <p className="muted">ECDICT 未收录英文释义。</p>
+                  )}
+                </div>
+              </>
             )}
             {occurrence && !sentenceAudio ? (
               <span className="review-source">原句音频不可用，改为播放单词发音。</span>
@@ -519,11 +623,11 @@ export default function ReviewPage(): ReactElement {
               {current.translation || current.definition || 'ECDICT 未收录释义'}
             </p>
 
-            {current.definition && current.translation ? (
-              <details className="review-definition">
-                <summary>英文释义</summary>
-                <p>{current.definition}</p>
-              </details>
+            {current.definition ? (
+              <div className="review-definition">
+                <span className="review-definition-label">英文释义</span>
+                <p>{renderDefinition(current.definition, handleWordClick)}</p>
+              </div>
             ) : null}
 
             {occurrence ? (
@@ -565,28 +669,41 @@ export default function ReviewPage(): ReactElement {
         )}
 
         {revealed ? (
-          <div className="rating-grid">
-            {RATING_OPTIONS.map((option) => (
-              <button
-                key={option.rating}
-                className={`rating-button ${option.className}`}
-                onClick={() => void rate(option.rating)}
-                disabled={submitting}
-              >
-                <span className="rating-name">{option.label}</span>
-                <span className="rating-interval">
-                  {previewMap[option.rating] ?? '…'}
-                </span>
-                <span className="rating-hint">{option.hint}</span>
-                <kbd>{option.rating}</kbd>
-              </button>
-            ))}
-            {submitting ? (
-              <span className="rating-submitting">
-                <Loader2 size={14} className="spin" /> 正在安排下次复习…
-              </span>
+          <>
+            {spellingFailed ? (
+              <p className="review-default-hint">
+                {hasTyped ? '拼写有误' : '没有填写拼写'}，已默认「再来一次」；
+                按 <kbd>Enter</kbd> 确认，也可以选择其他评价。
+              </p>
             ) : null}
-          </div>
+            <div className="rating-grid">
+              {RATING_OPTIONS.map((option) => (
+                <button
+                  key={option.rating}
+                  className={`rating-button ${option.className}${
+                    option.rating === 1 && spellingFailed ? ' default' : ''
+                  }`}
+                  onClick={() => void rate(option.rating)}
+                  disabled={submitting}
+                >
+                  {option.rating === 1 && spellingFailed ? (
+                    <span className="rating-default-tag">默认</span>
+                  ) : null}
+                  <span className="rating-name">{option.label}</span>
+                  <span className="rating-interval">
+                    {previewMap[option.rating] ?? '…'}
+                  </span>
+                  <span className="rating-hint">{option.hint}</span>
+                  <kbd>{option.rating}</kbd>
+                </button>
+              ))}
+              {submitting ? (
+                <span className="rating-submitting">
+                  <Loader2 size={14} className="spin" /> 正在安排下次复习…
+                </span>
+              ) : null}
+            </div>
+          </>
         ) : null}
       </div>
 
@@ -595,6 +712,22 @@ export default function ReviewPage(): ReactElement {
         <span><kbd>1</kbd>–<kbd>4</kbd> 评价</span>
         <span><kbd>R</kbd> 重听音频</span>
       </div>
+
+      <Modal open={selectedWord !== null} title="查词" onClose={closeWordPanel}>
+        <WordPanel
+          embedded
+          word={selectedWord}
+          entry={dictEntry}
+          loading={dictLoading}
+          added={wordAdded}
+          adding={wordAdding}
+          onAdd={() => void handleAddWord()}
+          onSpeak={() => {
+            if (selectedWord) speakWord(selectedWord)
+          }}
+          onClose={closeWordPanel}
+        />
+      </Modal>
 
       <audio
         ref={audioRef}

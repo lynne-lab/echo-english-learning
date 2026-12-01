@@ -1552,6 +1552,15 @@ a {
   overflow-y: auto;
 }
 
+.word-panel.embedded {
+  position: static;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
 .word-panel-header {
   display: flex;
   align-items: flex-start;

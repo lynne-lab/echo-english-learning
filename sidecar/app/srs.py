@@ -40,12 +40,27 @@ def _study_day(now: datetime):
     return local_now.date()
 
 
-def normalize_due(now: datetime, due: datetime) -> datetime:
+def _next_study_due(now: datetime) -> datetime:
+    local_now = now.astimezone()
+    due_day = _study_day(now) + timedelta(days=1)
+    local_due = datetime.combine(due_day, time(4, 0), tzinfo=local_now.tzinfo)
+    return local_due.astimezone(timezone.utc)
+
+
+def normalize_due(
+    now: datetime, due: datetime, rating: int | None = None
+) -> datetime:
     """Turn FSRS day intervals into a local 04:00 due time.
 
     This makes a card due "tomorrow" available all day tomorrow instead of at
-    the exact minute it was reviewed. Intervals below a day keep their exact time.
+    the exact minute it was reviewed. "Again" is a minimum of the next study
+    day: people practise once a day, so a card forgotten at 10am should not
+    come back the same evening.
     """
+    if rating == 1:
+        minimum = _next_study_due(now)
+        if due < minimum:
+            due = minimum
     delta_days = (due - now).total_seconds() / 86400
     if delta_days < 0.99:
         return due
@@ -58,6 +73,14 @@ def normalize_due(now: datetime, due: datetime) -> datetime:
 
 def format_interval(now: datetime, due: datetime) -> str:
     seconds = max((due - now).total_seconds(), 0)
+    local_now = now.astimezone()
+    local_due = due.astimezone()
+    if (
+        seconds < 86400
+        and local_due.hour == 4
+        and local_due.date() == local_now.date() + timedelta(days=1)
+    ):
+        return "明天"
     if seconds < 3600:
         return f"{max(1, round(seconds / 60))} 分钟"
     if seconds < 86400:
@@ -91,7 +114,7 @@ def previews(row: Any, now: datetime | None = None) -> list[dict[str, Any]]:
         next_card, _log = scheduler.review_card(
             card, Rating(rating), review_datetime=now
         )
-        due = normalize_due(now, next_card.due)
+        due = normalize_due(now, next_card.due, rating)
         result.append(
             {
                 "rating": rating,
@@ -117,7 +140,7 @@ def apply_review(
         review_datetime=now,
         review_duration=duration_ms,
     )
-    due = normalize_due(now, next_card.due)
+    due = normalize_due(now, next_card.due, int(rating))
     interval_days = max(0.0, (due - now).total_seconds() / 86400)
     return {
         "state": int(next_card.state),

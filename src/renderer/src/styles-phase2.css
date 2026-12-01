@@ -264,18 +264,77 @@
   font-size: 12px;
 }
 
-.review-definition summary {
-  cursor: pointer;
+.review-definition-label {
+  display: block;
+  margin-bottom: 4px;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .review-definition p {
-  margin: 7px 0 0;
-  max-height: 160px;
+  margin: 0;
+  max-height: 170px;
   overflow-y: auto;
-  line-height: 1.7;
+  line-height: 1.75;
   white-space: pre-wrap;
+}
+
+.review-listen-definition {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.review-listen-definition p {
+  margin: 0;
+  max-height: 140px;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.review-definition .word-token,
+.review-listen-definition .word-token {
+  text-decoration: underline dotted rgba(94, 234, 212, 0.32);
+  text-underline-offset: 2px;
+}
+
+.review-definition .word-token:hover,
+.review-listen-definition .word-token:hover {
+  text-decoration: none;
+}
+
+.review-default-hint {
+  margin: 16px 0 -6px;
+  padding: 9px 12px;
+  border: 1px dashed rgba(251, 191, 36, 0.4);
+  border-radius: 10px;
+  background: rgba(251, 191, 36, 0.06);
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.rating-button.default {
+  border-color: rgba(251, 191, 36, 0.65);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.22);
+}
+
+.rating-default-tag {
+  position: absolute;
+  top: 9px;
+  right: 31px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.14);
+  color: var(--warning);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.5;
 }
 
 .review-full-sentence {

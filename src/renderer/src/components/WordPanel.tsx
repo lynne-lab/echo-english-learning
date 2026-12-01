@@ -18,6 +18,8 @@ interface WordPanelProps {
   onAdd: () => void
   onSpeak: () => void
   onClose: () => void
+  /** Inside a modal: the modal supplies the title, so drop the panel chrome. */
+  embedded?: boolean
 }
 
 export default function WordPanel({
@@ -28,21 +30,29 @@ export default function WordPanel({
   adding,
   onAdd,
   onSpeak,
-  onClose
+  onClose,
+  embedded = false
 }: WordPanelProps): ReactElement {
   return (
-    <div className="word-panel">
-      <header className="word-panel-header">
-        <div>
-          <div className="eyebrow">DICTIONARY</div>
-          <h2>查词</h2>
-        </div>
-        {word ? (
-          <button className="btn-icon" onClick={onClose} title="关闭" aria-label="关闭查词面板">
-            <X size={17} />
-          </button>
-        ) : null}
-      </header>
+    <div className={`word-panel${embedded ? ' embedded' : ''}`}>
+      {embedded ? null : (
+        <header className="word-panel-header">
+          <div>
+            <div className="eyebrow">DICTIONARY</div>
+            <h2>查词</h2>
+          </div>
+          {word ? (
+            <button
+              className="btn-icon"
+              onClick={onClose}
+              title="关闭"
+              aria-label="关闭查词面板"
+            >
+              <X size={17} />
+            </button>
+          ) : null}
+        </header>
+      )}
 
       {!word ? (
         <div className="word-hint">
