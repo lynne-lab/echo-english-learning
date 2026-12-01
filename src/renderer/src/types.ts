@@ -493,6 +493,7 @@ export interface TurnFeedback {
   grammar_correct?: boolean
   issues?: TurnFeedbackIssue[]
   corrected?: string
+  translation?: string
   comment?: string
 }
 
@@ -506,6 +507,7 @@ export interface ConversationTurn {
     duration?: number
     opening?: boolean
     model?: string
+    language?: string
     feedback?: TurnFeedback
   }
   created_at: string

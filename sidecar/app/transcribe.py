@@ -12,8 +12,10 @@ from . import config, db
 
 logger = logging.getLogger(__name__)
 
-_model = None
-_model_key: str | None = None
+# Sized models are cached independently: dictation/shadowing use the English
+# model, while conversation turns need a multilingual one so Chinese is heard
+# instead of being turned into English-sounding noise.
+_models: dict[str, Any] = {}
 _model_lock = threading.Lock()
 runtime: dict[str, Any] = {"device": None, "model": None, "last_error": None}
 
@@ -36,26 +38,30 @@ _ABBREVIATIONS = {
 
 
 def reset_model() -> None:
-    global _model, _model_key
     with _model_lock:
-        _model = None
-        _model_key = None
+        _models.clear()
     runtime.update(device=None, model=None, last_error=None)
 
 
 def force_cpu() -> None:
-    global _model, _model_key
     with _model_lock:
-        _model = None
-        _model_key = None
+        _models.clear()
     runtime.update(device="cpu", model=None)
 
 
+def conversation_model_size() -> str:
+    """Multilingual model for conversation turns (auto language detection)."""
+    configured = (db.get_setting("whisper_model", "small.en") or "small.en").strip()
+    if configured.endswith(".en"):
+        return configured[: -len(".en")] or "small"
+    return configured or "small"
+
+
 def _load_model(size: str):
-    global _model, _model_key
     with _model_lock:
-        if _model is not None and _model_key == size:
-            return _model
+        cached = _models.get(size)
+        if cached is not None:
+            return cached
 
         from .cuda import add_cuda_dll_directories
 
@@ -80,8 +86,7 @@ def _load_model(size: str):
                     num_workers=1,
                 )
                 runtime.update(device=device, model=size, last_error=None)
-                _model = model
-                _model_key = size
+                _models[size] = model
                 return model
             except Exception as exc:
                 logger.warning("whisper load failed on %s: %s", device, exc)
@@ -347,19 +352,29 @@ def transcribe_short_audio(file_path: str) -> str:
     return ""
 
 
-def transcribe_short_audio_details(file_path: str) -> dict[str, Any]:
+def transcribe_short_audio_details(
+    file_path: str, *, multilingual: bool = False
+) -> dict[str, Any]:
     """Transcribe a conversation turn and keep word-level confidence.
 
     Low-probability words are a weak signal that the learner's pronunciation
     may have been unclear; they are only used as hints, never as phoneme scores.
+
+    ``multilingual`` swaps in the multilingual model and lets Whisper detect the
+    language, so a learner who falls back to Chinese still gets a usable
+    transcript instead of English-sounding gibberish from an ``*.en`` model.
     """
-    model_size = db.get_setting("whisper_model", "small.en") or "small.en"
+    model_size = (
+        conversation_model_size()
+        if multilingual
+        else db.get_setting("whisper_model", "small.en") or "small.en"
+    )
     model = _load_model(model_size)
     for attempt in range(2):
         try:
-            segments, _info = model.transcribe(
+            segments, info = model.transcribe(
                 file_path,
-                language="en",
+                language=None if multilingual else "en",
                 beam_size=5,
                 vad_filter=True,
                 condition_on_previous_text=False,
@@ -387,6 +402,17 @@ def transcribe_short_audio_details(file_path: str) -> dict[str, Any]:
                         }
                     )
             text = re.sub(r"\s+", " ", " ".join(texts)).strip()
+            detected = getattr(info, "language", None)
+            if not detected:
+                detected = "en" if not multilingual else ""
+            if text and str(detected).lower().startswith("zh"):
+                # Whisper often emits Traditional Chinese; the app is Simplified.
+                try:
+                    import zhconv
+
+                    text = zhconv.convert(text, "zh-cn")
+                except Exception:  # noqa: BLE001 - conversion is best effort
+                    pass
             weak: list[str] = []
             for word in words:
                 token = re.sub(r"[^A-Za-z']", "", word["w"])
@@ -394,10 +420,17 @@ def transcribe_short_audio_details(file_path: str) -> dict[str, Any]:
                     continue
                 if token.lower() not in [item.lower() for item in weak]:
                     weak.append(token)
+            probability = getattr(info, "language_probability", None)
+            try:
+                probability = round(float(probability), 3) if probability is not None else None
+            except (TypeError, ValueError):
+                probability = None
             return {
                 "text": text,
                 "words": words[:300],
                 "weak_words": weak[:12],
+                "language": detected,
+                "language_probability": probability,
             }
         except Exception as exc:
             if attempt == 0 and runtime.get("device") == "cuda" and _is_cuda_error(exc):
@@ -408,7 +441,13 @@ def transcribe_short_audio_details(file_path: str) -> dict[str, Any]:
                 model = _load_model(model_size)
                 continue
             raise
-    return {"text": "", "words": [], "weak_words": []}
+    return {
+        "text": "",
+        "words": [],
+        "weak_words": [],
+        "language": "en" if not multilingual else "",
+        "language_probability": None,
+    }
 
 
 def transcribe_material(material_id: str) -> None:

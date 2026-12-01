@@ -149,12 +149,18 @@ def _normalise_feedback(value: Any, original: str) -> dict[str, Any]:
     if issues:
         grammar_correct = False
 
+    translation = str(value.get("translation") or "").strip()
+    if translation and not re.search(r"[一-鿿]", original):
+        # Translation only makes sense when the learner actually spoke Chinese.
+        translation = ""
+
     feedback = {
         "context_fit": fit,
         "context_note": str(value.get("context_note") or "").strip(),
         "grammar_correct": grammar_correct,
         "issues": issues,
         "corrected": str(value.get("corrected") or "").strip(),
+        "translation": translation,
         "comment": str(value.get("comment") or "").strip(),
     }
     if not any(
@@ -163,11 +169,16 @@ def _normalise_feedback(value: Any, original: str) -> dict[str, Any]:
             feedback["context_note"],
             feedback["issues"],
             feedback["corrected"],
+            feedback["translation"],
             feedback["comment"],
         )
     ):
         return {}
-    if not feedback["corrected"] and grammar_correct:
+    if (
+        not feedback["corrected"]
+        and grammar_correct
+        and not feedback["translation"]
+    ):
         feedback["corrected"] = original.strip()
     return feedback
 
@@ -273,6 +284,7 @@ Rules:
 - Always use grammatically correct, well-formed English; never imitate or repeat learner mistakes.
 - Listen to what the learner actually said. Your next reply must react to a specific detail, idea, or answer in their latest message — answer it, comment on it, or ask about it.
 - Never ignore the learner's answer, and never jump to a new topic from a script. If their answer is relevant but short, dig into it; if it is unclear, ask what they meant.
+- The learner sometimes switches to Chinese when they cannot find the English words. Understand what they mean, reply in natural English, and keep the conversation going. You may naturally include the English phrase they were reaching for, but never switch to Chinese yourself.
 - Reply in 1-3 short sentences, then ask exactly one follow-up question that builds on their words.
 - Match the learner's level: use simple words for beginners, richer phrasing for advanced learners.
 - Never correct grammar or pronunciation out loud during the conversation; keep the flow going.
@@ -302,6 +314,7 @@ AI 伙伴上一句：{previous}
     {{"original": "问题片段", "correction": "改正后的片段", "note": "简体中文说明"}}
   ],
   "corrected": "把学习者这句话改写成语法正确、自然的地道英文",
+  "translation": "若这一句是中文：把学习者想表达的意思翻译成自然、地道的英文；否则为空字符串",
   "comment": "简体中文一句话补充点评，可为空"
 }}
 
@@ -310,7 +323,10 @@ AI 伙伴上一句：{previous}
 - 只标真实的语法/用词错误；文本来自语音识别，忽略标点、大小写和明显的识别误差。没有问题时 grammar_correct 为 true，issues 为空。
 - issues 最多 3 条，只指出最小的问题片段，不要把正确的整句当成“问题”。
 - corrected 保留学习者原意，尽量沿用原词，不要添加新内容；原句已经正确时原样返回（可规范大小写和标点）。
-- context_note、issue.note、comment 用简体中文；corrected 用英文。"""
+- 如果这一句主要是中文：这是学习者暂时不会用英文表达，不是语法错误。grammar_correct 设为 true、issues 为空、corrected 留空；把 TA 想说的意思翻译成自然英文放入 translation，并在 context_note 或 comment 里用中文说明英文可以怎么说。
+- 中英混杂时：translation 给出整句的完整英文表达，issues 只标英文部分的错误。
+- translation 要忠实于学习者原意，不要添加新内容。
+- context_note、issue.note、comment 用简体中文；corrected 和 translation 用英文。"""
 
 
 def _history(conversation_id: str, limit: int = 12) -> list[dict[str, str]]:
@@ -575,7 +591,9 @@ def submit_turn(
     wav_path: Path | None = None
     try:
         wav_path = _convert_to_wav(source, conversation_id)
-        details = transcribe.transcribe_short_audio_details(str(wav_path))
+        details = transcribe.transcribe_short_audio_details(
+            str(wav_path), multilingual=True
+        )
         duration = round(_wav_seconds(wav_path), 2)
     finally:
         if wav_path is not None:
@@ -598,6 +616,7 @@ def submit_turn(
     user_meta: dict[str, Any] = {
         "weak_words": details.get("weak_words") or [],
         "duration": duration,
+        "language": details.get("language") or "en",
     }
     if feedback:
         user_meta["feedback"] = feedback

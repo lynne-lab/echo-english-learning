@@ -58,19 +58,27 @@ function TurnFeedbackCard({
   feedback,
   original,
   playing,
-  onPlay
+  playingTranslation,
+  onPlay,
+  onPlayTranslation
 }: {
   feedback: TurnFeedback
   original: string
   playing: boolean
+  playingTranslation: boolean
   onPlay: () => void
+  onPlayTranslation: () => void
 }): ReactElement {
   const issues = feedback.issues ?? []
   const grammarOk = issues.length === 0 && feedback.grammar_correct !== false
   const corrected = (feedback.corrected ?? '').trim()
+  const translation = (feedback.translation ?? '').trim()
   const normalise = (value: string): string =>
     value.replace(/\s+/g, ' ').trim().toLowerCase()
-  const showCorrected = corrected.length > 0 && normalise(corrected) !== normalise(original)
+  const showCorrected =
+    corrected.length > 0 &&
+    normalise(corrected) !== normalise(original) &&
+    normalise(corrected) !== normalise(translation)
 
   return (
     <div className="talk-feedback">
@@ -88,6 +96,22 @@ function TurnFeedbackCard({
 
       {feedback.context_note ? (
         <p className="talk-feedback-note">{feedback.context_note}</p>
+      ) : null}
+
+      {translation ? (
+        <div className="talk-feedback-translation">
+          <span className="talk-feedback-label">中文转英文 · 学习表达</span>
+          <p>{translation}</p>
+          <button
+            type="button"
+            className="talk-play"
+            onClick={onPlayTranslation}
+            title={playingTranslation ? '暂停' : '朗读英文'}
+          >
+            {playingTranslation ? <Pause size={13} /> : <Volume2 size={13} />}
+            {playingTranslation ? '暂停' : '朗读'}
+          </button>
+        </div>
       ) : null}
 
       {issues.length > 0 ? (
@@ -357,13 +381,15 @@ export default function ConversationPage(): ReactElement {
       })
   }
 
-  function playFeedback(turn: ConversationTurn): void {
+  function playFeedback(
+    text: string | undefined,
+    key: string
+  ): void {
     if (!conversation) return
-    const sentence = (turn.meta.feedback?.corrected ?? '').trim()
+    const sentence = (text ?? '').trim()
     if (!sentence) return
     const audio = audioRef.current
     if (!audio) return
-    const key = `feedback-${turn.id}`
     if (playingId === key) {
       audio.pause()
       setPlayingId(null)
@@ -845,7 +871,21 @@ export default function ConversationPage(): ReactElement {
                           feedback={turn.meta.feedback}
                           original={turn.text}
                           playing={playingId === `feedback-${turn.id}`}
-                          onPlay={() => playFeedback(turn)}
+                          playingTranslation={
+                            playingId === `feedback-zh-${turn.id}`
+                          }
+                          onPlay={() =>
+                            playFeedback(
+                              turn.meta.feedback?.corrected,
+                              `feedback-${turn.id}`
+                            )
+                          }
+                          onPlayTranslation={() =>
+                            playFeedback(
+                              turn.meta.feedback?.translation,
+                              `feedback-zh-${turn.id}`
+                            )
+                          }
                         />
                       ) : null}
                     </div>

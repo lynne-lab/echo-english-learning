@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from sidecar.app import conversation
+from sidecar.app import conversation, transcribe
 
 
 SCENARIO = {"setting": "casual everyday small talk"}
@@ -67,6 +67,55 @@ class NormaliseFeedbackTests(unittest.TestCase):
             "hello there",
         )
         self.assertEqual(feedback["context_fit"], "")
+
+    def test_chinese_translation_is_kept_without_english_correction(self) -> None:
+        feedback = conversation._normalise_feedback(
+            {
+                "context_fit": "good",
+                "context_note": "你想说的是…，英文可以说…",
+                "grammar_correct": True,
+                "issues": [],
+                "corrected": "",
+                "translation": "I couldn't put it into words earlier.",
+            },
+            "我刚刚不知道怎么说。",
+        )
+        self.assertEqual(
+            feedback["translation"], "I couldn't put it into words earlier."
+        )
+        self.assertEqual(feedback["corrected"], "")
+
+    def test_translation_is_dropped_for_english_speech(self) -> None:
+        feedback = conversation._normalise_feedback(
+            {
+                "context_fit": "good",
+                "translation": "I went to the park.",
+            },
+            "I went to the park.",
+        )
+        self.assertEqual(feedback["translation"], "")
+
+
+class ConversationModelTests(unittest.TestCase):
+    def test_en_model_maps_to_multilingual_twin(self) -> None:
+        with patch.object(
+            transcribe.db, "get_setting", return_value="small.en"
+        ):
+            self.assertEqual(transcribe.conversation_model_size(), "small")
+        with patch.object(
+            transcribe.db, "get_setting", return_value="base.en"
+        ):
+            self.assertEqual(transcribe.conversation_model_size(), "base")
+
+    def test_multilingual_setting_is_reused(self) -> None:
+        with patch.object(
+            transcribe.db, "get_setting", return_value="medium"
+        ):
+            self.assertEqual(transcribe.conversation_model_size(), "medium")
+        with patch.object(
+            transcribe.db, "get_setting", return_value=None
+        ):
+            self.assertEqual(transcribe.conversation_model_size(), "small")
 
 
 SETTINGS = {"base_url": "http://llm.test", "api_key": "key", "model": "model"}

@@ -39,6 +39,7 @@ packages = [
     "yaml",
     "edge_tts",
     "aiohttp",
+    "zhconv",
 ]
 
 for package in packages:
