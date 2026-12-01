@@ -43,6 +43,23 @@ class SigningTests(unittest.TestCase):
         self.assertIn("server_engine_type=16k_en", url)
         self.assertIn("ref_text=hello%20world", url)
         self.assertIn("&signature=", url)
+        self.assertIn("eval_mode=1", url)
+
+    def test_long_text_uses_paragraph_mode(self) -> None:
+        # SOE sentence mode rejects RefText longer than 30 words (code 4104).
+        self.assertEqual(
+            tencent_speech.eval_mode_for(" ".join(["word"] * 30)), 1
+        )
+        self.assertEqual(
+            tencent_speech.eval_mode_for(" ".join(["word"] * 31)), 3
+        )
+        url = tencent_speech.build_signed_url(
+            "1300000000",
+            "AKIDEXAMPLE",
+            "SECRETKEYEXAMPLE",
+            " ".join(["word"] * 31),
+        )
+        self.assertIn("eval_mode=3", url)
 
 
 class NormalizeTests(unittest.TestCase):
@@ -189,6 +206,33 @@ class SocketFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["accuracy_score"], 80.0)
         self.assertEqual(result["fluency_score"], 50.0)
         self.assertEqual(result["recognized_text"], "hello")
+
+    async def test_error_frame_sent_while_streaming_is_surfaced(self) -> None:
+        # Real SOE sends e.g. 4104 and then resets the connection; the error
+        # frame must win over the generic "connection closed" message.
+        from websockets.asyncio.server import serve
+
+        async def handler(socket) -> None:
+            await socket.send(
+                json.dumps(
+                    {
+                        "code": 4104,
+                        "final": 0,
+                        "message": "RefText is too long",
+                    }
+                )
+            )
+            await socket.close()
+
+        async with serve(handler, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            pcm = b"\x00\x00" * 160000  # 10 seconds, forces several sends
+            with self.assertRaises(tencent_speech.TencentSpeechError) as raised:
+                await tencent_speech._score_async(
+                    f"ws://127.0.0.1:{port}", pcm
+                )
+
+        self.assertIn("RefText is too long", str(raised.exception))
 
 
 class PCMTests(unittest.TestCase):

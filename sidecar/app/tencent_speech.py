@@ -28,8 +28,16 @@ SAMPLE_RATE = 16000
 SAMPLE_WIDTH = 2
 CHANNELS = 1
 FRAME_BYTES = 6400  # 200 ms of 16 kHz mono 16-bit PCM
+# SOE rejects uploads that exceed 3 seconds of audio per wall-clock second.
+# 0.07 s per 200 ms frame is ~2.4x real time, comfortably below that limit.
+FRAME_INTERVAL = 0.07
 CONNECT_TIMEOUT = 15
 RESULT_TIMEOUT = 90
+# Sentence mode rejects RefText longer than 30 words with code 4104;
+# paragraph mode accepts the long sentences found in podcasts and interviews.
+SENTENCE_MAX_WORDS = 30
+EVAL_MODE_SENTENCE = 1
+EVAL_MODE_PARAGRAPH = 3
 # 评测苛刻指数：1.0 偏宽松（官方默认），4.0 最严格。成人学习者可调到 3。
 SCORE_COEFF = 1
 HOST = "soe.cloud.tencent.com"
@@ -244,8 +252,20 @@ def sign_params(
     return base64.b64encode(digest).decode("ascii")
 
 
+def eval_mode_for(reference_text: str) -> int:
+    return (
+        EVAL_MODE_PARAGRAPH
+        if len(reference_text.split()) > SENTENCE_MAX_WORDS
+        else EVAL_MODE_SENTENCE
+    )
+
+
 def build_signed_url(
-    app_id: str, secret_id: str, secret_key: str, reference_text: str
+    app_id: str,
+    secret_id: str,
+    secret_key: str,
+    reference_text: str,
+    eval_mode: int | None = None,
 ) -> str:
     now = int(time.time())
     params: dict[str, Any] = {
@@ -255,7 +275,7 @@ def build_signed_url(
         "expired": now + 24 * 60 * 60,
         "nonce": int(round(now / 100)),  # matches the official JS SDK
         "voice_id": str(uuid.uuid4()),
-        "eval_mode": 1,  # 句子模式
+        "eval_mode": eval_mode or eval_mode_for(reference_text),
         "score_coeff": SCORE_COEFF,
         "voice_format": 0,  # pcm
         "ref_text": reference_text,
@@ -291,40 +311,73 @@ async def _score_async(url: str, pcm: bytes) -> dict[str, Any]:
             close_timeout=3,
             ping_interval=None,
         ) as socket:
-            for offset in range(0, len(pcm), FRAME_BYTES):
-                await socket.send(pcm[offset : offset + FRAME_BYTES])
-                # Pace slightly so the stream stays close to real time.
-                await asyncio.sleep(0.005)
-            await socket.send(json.dumps({"type": "end"}))
+            # SOE may reject the request while audio is still being streamed
+            # (RefText too long, upload too fast, ...). Read concurrently so
+            # its error frame is reported instead of being lost behind the
+            # connection reset that follows it.
+            events: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
-            deadline = time.monotonic() + RESULT_TIMEOUT
-            last_payload: dict[str, Any] | None = None
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TencentSpeechError("腾讯云评测超时，请稍后重试")
-                message = await asyncio.wait_for(
-                    socket.recv(), timeout=remaining
-                )
-                if isinstance(message, bytes):
-                    continue
+            async def reader() -> None:
                 try:
-                    payload = json.loads(message)
-                except ValueError:
-                    continue
-                if not isinstance(payload, dict):
-                    continue
-                if payload.get("code") not in (None, 0, "0"):
-                    reason = payload.get("message") or payload.get("code")
-                    raise TencentSpeechError(f"腾讯云评测失败：{reason}")
-                if isinstance(payload.get("result"), dict):
-                    last_payload = payload
-                if payload.get("final") == 1:
+                    while True:
+                        await events.put(("message", await socket.recv()))
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    await events.put(("error", exc))
+
+            reader_task = asyncio.create_task(reader())
+            try:
+                try:
+                    for offset in range(0, len(pcm), FRAME_BYTES):
+                        await socket.send(pcm[offset : offset + FRAME_BYTES])
+                        await asyncio.sleep(FRAME_INTERVAL)
+                    await socket.send(json.dumps({"type": "end"}))
+                except Exception as exc:  # noqa: BLE001
+                    # Keep draining the queue: if the server sent an error
+                    # frame before closing, it is still worth surfacing.
+                    if not type(exc).__name__.startswith("ConnectionClosed"):
+                        raise
+
+                deadline = time.monotonic() + RESULT_TIMEOUT
+                last_payload: dict[str, Any] | None = None
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TencentSpeechError("腾讯云评测超时，请稍后重试")
+                    try:
+                        kind, value = await asyncio.wait_for(
+                            events.get(), timeout=remaining
+                        )
+                    except asyncio.TimeoutError as exc:
+                        raise TencentSpeechError(
+                            "腾讯云评测超时，请稍后重试"
+                        ) from exc
+                    if kind == "error":
+                        raise value
+                    message = value
+                    if isinstance(message, bytes):
+                        continue
+                    try:
+                        payload = json.loads(message)
+                    except ValueError:
+                        continue
+                    if not isinstance(payload, dict):
+                        continue
+                    if payload.get("code") not in (None, 0, "0"):
+                        reason = payload.get("message") or payload.get("code")
+                        raise TencentSpeechError(f"腾讯云评测失败：{reason}")
                     if isinstance(payload.get("result"), dict):
+                        last_payload = payload
+                    if payload.get("final") == 1:
+                        if isinstance(payload.get("result"), dict):
+                            return normalize_response(payload)
+                        if last_payload is not None:
+                            return normalize_response(last_payload)
                         return normalize_response(payload)
-                    if last_payload is not None:
-                        return normalize_response(last_payload)
-                    return normalize_response(payload)
+            finally:
+                reader_task.cancel()
+                await asyncio.gather(reader_task, return_exceptions=True)
     except TencentSpeechError:
         raise
     except asyncio.TimeoutError as exc:
@@ -332,7 +385,11 @@ async def _score_async(url: str, pcm: bytes) -> dict[str, Any]:
     except Exception as exc:  # websockets raises several connection errors
         name = type(exc).__name__
         if name.startswith("ConnectionClosed"):
-            raise TencentSpeechError("腾讯云提前关闭了连接，请重试") from exc
+            code = getattr(exc, "code", None)
+            suffix = f"（{code}）" if code is not None else ""
+            raise TencentSpeechError(
+                f"腾讯云提前关闭了连接{suffix}，请重试"
+            ) from exc
         if name in ("InvalidStatus", "InvalidStatusCode"):
             raise TencentSpeechError(
                 "腾讯云拒绝连接：请检查 AppID、SecretId、SecretKey 是否匹配，"
