@@ -481,6 +481,21 @@ export interface TalkMeta {
   llm_configured: boolean
 }
 
+export interface TurnFeedbackIssue {
+  original?: string
+  correction?: string
+  note?: string
+}
+
+export interface TurnFeedback {
+  context_fit?: 'good' | 'partial' | 'off' | ''
+  context_note?: string
+  grammar_correct?: boolean
+  issues?: TurnFeedbackIssue[]
+  corrected?: string
+  comment?: string
+}
+
 export interface ConversationTurn {
   id: string
   role: 'user' | 'assistant' | 'hint'
@@ -491,6 +506,7 @@ export interface ConversationTurn {
     duration?: number
     opening?: boolean
     model?: string
+    feedback?: TurnFeedback
   }
   created_at: string
 }

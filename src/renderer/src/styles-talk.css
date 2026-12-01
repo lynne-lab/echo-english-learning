@@ -277,6 +277,149 @@
   background: var(--accent-soft);
 }
 
+.talk-msg.user.has-feedback {
+  width: min(560px, 92%);
+  max-width: 92%;
+}
+
+.talk-msg.user.has-feedback .talk-msg-body {
+  width: 100%;
+}
+
+.talk-feedback {
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(9, 14, 22, 0.55);
+  font-size: 12px;
+  line-height: 1.65;
+  text-align: left;
+}
+
+.talk-feedback-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.talk-fit {
+  padding: 1px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.talk-fit.good {
+  border-color: rgba(94, 234, 212, 0.28);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.talk-fit.partial {
+  border-color: rgba(251, 191, 36, 0.28);
+  background: rgba(251, 191, 36, 0.08);
+  color: var(--warning);
+}
+
+.talk-fit.off {
+  border-color: rgba(251, 113, 133, 0.28);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.talk-grammar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.talk-grammar.ok {
+  color: var(--accent);
+}
+
+.talk-grammar.warn {
+  color: var(--warning);
+}
+
+.talk-feedback-note {
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+
+.talk-feedback-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.talk-feedback-issues li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.talk-issue-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.talk-issue-line svg {
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+.talk-issue-original {
+  color: var(--danger);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  text-decoration-color: rgba(251, 113, 133, 0.5);
+}
+
+.talk-issue-fix {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.talk-issue-note {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.talk-feedback-corrected {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.talk-feedback-label {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.talk-feedback-corrected p {
+  margin: 0 0 4px;
+  color: var(--text);
+}
+
+.talk-feedback .talk-play {
+  color: var(--muted);
+}
+
 .talk-msg.hint .talk-bubble {
   border-style: dashed;
   border-color: rgba(251, 191, 36, 0.4);

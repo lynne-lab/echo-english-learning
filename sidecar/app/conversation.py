@@ -5,6 +5,7 @@ import re
 import subprocess
 import uuid
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -100,6 +101,75 @@ def _parse_json_object(value: str | None) -> dict[str, Any]:
     except (TypeError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+FIT_VALUES = {
+    "good": "good",
+    "partial": "partial",
+    "off": "off",
+    "符合": "good",
+    "部分符合": "partial",
+    "不符合": "off",
+    "无关": "off",
+}
+
+
+def _normalise_feedback(value: Any, original: str) -> dict[str, Any]:
+    """Keep only well-formed feedback so a bad LLM reply cannot break the UI."""
+    if not isinstance(value, dict):
+        return {}
+
+    raw_fit = str(value.get("context_fit") or value.get("fit") or "").strip().lower()
+    fit = FIT_VALUES.get(raw_fit, "")
+
+    issues: list[dict[str, str]] = []
+    raw_issues = value.get("issues")
+    if isinstance(raw_issues, list):
+        for item in raw_issues:
+            if len(issues) >= 3:
+                break
+            if not isinstance(item, dict):
+                continue
+            correction = str(
+                item.get("correction") or item.get("fix") or ""
+            ).strip()
+            if not correction:
+                continue
+            issues.append(
+                {
+                    "original": str(item.get("original") or "").strip(),
+                    "correction": correction,
+                    "note": str(item.get("note") or "").strip(),
+                }
+            )
+
+    grammar_correct = value.get("grammar_correct")
+    if not isinstance(grammar_correct, bool):
+        grammar_correct = not issues
+    if issues:
+        grammar_correct = False
+
+    feedback = {
+        "context_fit": fit,
+        "context_note": str(value.get("context_note") or "").strip(),
+        "grammar_correct": grammar_correct,
+        "issues": issues,
+        "corrected": str(value.get("corrected") or "").strip(),
+        "comment": str(value.get("comment") or "").strip(),
+    }
+    if not any(
+        (
+            feedback["context_fit"],
+            feedback["context_note"],
+            feedback["issues"],
+            feedback["corrected"],
+            feedback["comment"],
+        )
+    ):
+        return {}
+    if not feedback["corrected"] and grammar_correct:
+        feedback["corrected"] = original.strip()
+    return feedback
 
 
 def _turn_payload(row: Any) -> dict[str, Any]:
@@ -201,11 +271,46 @@ Learner level: {LEVELS.get(level, LEVELS['intermediate'])}.
 Rules:
 - Speak natural conversational English only.
 - Always use grammatically correct, well-formed English; never imitate or repeat learner mistakes.
-- Reply in 1-3 short sentences, then ask exactly one follow-up question.
+- Listen to what the learner actually said. Your next reply must react to a specific detail, idea, or answer in their latest message — answer it, comment on it, or ask about it.
+- Never ignore the learner's answer, and never jump to a new topic from a script. If their answer is relevant but short, dig into it; if it is unclear, ask what they meant.
+- Reply in 1-3 short sentences, then ask exactly one follow-up question that builds on their words.
 - Match the learner's level: use simple words for beginners, richer phrasing for advanced learners.
-- Never correct grammar or pronunciation during the conversation; keep the flow going.
+- Never correct grammar or pronunciation out loud during the conversation; keep the flow going.
 - Do not mention that this is a practice exercise, a model, or a scenario prompt.
 - If the learner is stuck, offer one simple sentence they could say, then continue."""
+
+
+def _feedback_prompt(
+    scenario: dict[str, str],
+    level: str,
+    previous_line: str,
+    user_text: str,
+) -> str:
+    previous = previous_line.strip() or "（这是学习者第一次发言，还没有上一句）"
+    return f"""你是一名英语口语教练，负责给中国学习者的一句口语做即时点评。只依据下面这一轮内容判断。
+场景：{scenario['setting']}
+学习者水平：{LEVELS.get(level, LEVELS['intermediate'])}
+AI 伙伴上一句：{previous}
+学习者这一句（来自语音识别）：{user_text}
+
+只输出一个 JSON 对象，不要 Markdown、不要额外文字：
+{{
+  "context_fit": "good" | "partial" | "off",
+  "context_note": "简体中文一句话：这句话是否接得上上一句/场景，为什么",
+  "grammar_correct": true,
+  "issues": [
+    {{"original": "问题片段", "correction": "改正后的片段", "note": "简体中文说明"}}
+  ],
+  "corrected": "把学习者这句话改写成语法正确、自然的地道英文",
+  "comment": "简体中文一句话补充点评，可为空"
+}}
+
+规则：
+- context_fit：good = 直接回答或推进对话；partial = 相关但含糊或只回应了一部分；off = 答非所问或忽略了伙伴的问题。
+- 只标真实的语法/用词错误；文本来自语音识别，忽略标点、大小写和明显的识别误差。没有问题时 grammar_correct 为 true，issues 为空。
+- issues 最多 3 条，只指出最小的问题片段，不要把正确的整句当成“问题”。
+- corrected 保留学习者原意，尽量沿用原词，不要添加新内容；原句已经正确时原样返回（可规范大小写和标点）。
+- context_note、issue.note、comment 用简体中文；corrected 用英文。"""
 
 
 def _history(conversation_id: str, limit: int = 12) -> list[dict[str, str]]:
@@ -284,19 +389,80 @@ def _insert_turn(
     return turn_id
 
 
-def _llm_reply(conversation_id: str, scenario: dict[str, str], level: str) -> str:
+def _last_assistant_text(conversation_id: str) -> str:
+    with db.get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT text FROM conversation_turns
+            WHERE conversation_id = ? AND role = 'assistant'
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT 1
+            """,
+            (conversation_id,),
+        ).fetchone()
+    return (row["text"] if row else "") or ""
+
+
+def _reply_text(
+    conversation_id: str,
+    scenario: dict[str, str],
+    level: str,
+    user_text: str,
+) -> str:
+    """Generate the partner's spoken reply from the full turn history.
+
+    The learner's latest text is passed explicitly: it is not in the stored
+    history yet when this runs, and omitting it used to make the model answer
+    the previous turn instead of what the learner just said.
+    """
     settings = llm_settings()
     messages = [{"role": "system", "content": _system_prompt(scenario, level)}]
     messages.extend(_history(conversation_id))
-    return llm.chat(
+    messages.append({"role": "user", "content": user_text})
+    reply = llm.chat(
         base_url=settings["base_url"],
         api_key=settings["api_key"],
         model=settings["model"],
         messages=messages,
-        max_tokens=180,
+        max_tokens=220,
         temperature=0.75,
         timeout=60,
-    )
+    ).strip()
+    if not reply:
+        raise llm.LLMError("AI 没有生成回复，请重试")
+    return reply
+
+
+def _feedback_for(
+    scenario: dict[str, str],
+    level: str,
+    previous_line: str,
+    user_text: str,
+) -> dict[str, Any]:
+    """Score the learner's latest utterance; failure never blocks the reply."""
+    prompt = _feedback_prompt(scenario, level, previous_line, user_text)
+    try:
+        raw = _chat_json(
+            [{"role": "user", "content": prompt}],
+            max_tokens=420,
+            temperature=0.3,
+            timeout=60,
+        )
+    except llm.LLMError:
+        try:
+            settings = llm_settings()
+            raw = llm.chat(
+                base_url=settings["base_url"],
+                api_key=settings["api_key"],
+                model=settings["model"],
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=420,
+                temperature=0.3,
+                timeout=60,
+            )
+        except Exception:  # noqa: BLE001
+            return {}
+    return _normalise_feedback(_parse_json_object(raw), user_text)
 
 
 def create_conversation(scenario_id: str, level: str, voice: str) -> dict[str, Any]:
@@ -419,15 +585,27 @@ def submit_turn(
     if not text:
         raise ValueError("没有听清你的发音，请靠近麦克风再说一次")
 
-    reply = _llm_reply(conversation_id, scenario, row["level"])
+    previous_line = _last_assistant_text(conversation_id)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reply_future = pool.submit(
+            _reply_text, conversation_id, scenario, row["level"], text
+        )
+        feedback_future = pool.submit(
+            _feedback_for, scenario, row["level"], previous_line, text
+        )
+        reply = reply_future.result()
+        feedback = feedback_future.result()
+    user_meta: dict[str, Any] = {
+        "weak_words": details.get("weak_words") or [],
+        "duration": duration,
+    }
+    if feedback:
+        user_meta["feedback"] = feedback
     user_turn_id = _insert_turn(
         conversation_id,
         "user",
         text,
-        {
-            "weak_words": details.get("weak_words") or [],
-            "duration": duration,
-        },
+        user_meta,
         audio_path=str(source.resolve()),
         duration=duration,
     )

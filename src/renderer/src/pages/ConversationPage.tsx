@@ -5,7 +5,9 @@ import remarkGfm from 'remark-gfm'
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   Captions,
+  Check,
   Loader2,
   Mic,
   Pause,
@@ -17,7 +19,12 @@ import {
 } from 'lucide-react'
 import { api } from '../api'
 import { useToast } from '../components/Toast'
-import type { Conversation, ConversationTurn, DrillResult } from '../types'
+import type {
+  Conversation,
+  ConversationTurn,
+  DrillResult,
+  TurnFeedback
+} from '../types'
 import { errorMessage, formatDate } from '../utils'
 
 const markdownComponents: Components = {
@@ -39,6 +46,92 @@ const LEVEL_LABELS: Record<string, string> = {
   beginner: '初级',
   intermediate: '中级',
   advanced: '高级'
+}
+
+const FIT_LABELS: Record<string, string> = {
+  good: '符合语境',
+  partial: '部分相关',
+  off: '未接上语境'
+}
+
+function TurnFeedbackCard({
+  feedback,
+  original,
+  playing,
+  onPlay
+}: {
+  feedback: TurnFeedback
+  original: string
+  playing: boolean
+  onPlay: () => void
+}): ReactElement {
+  const issues = feedback.issues ?? []
+  const grammarOk = issues.length === 0 && feedback.grammar_correct !== false
+  const corrected = (feedback.corrected ?? '').trim()
+  const normalise = (value: string): string =>
+    value.replace(/\s+/g, ' ').trim().toLowerCase()
+  const showCorrected = corrected.length > 0 && normalise(corrected) !== normalise(original)
+
+  return (
+    <div className="talk-feedback">
+      <div className="talk-feedback-head">
+        {feedback.context_fit ? (
+          <span className={`talk-fit ${feedback.context_fit}`}>
+            {FIT_LABELS[feedback.context_fit]}
+          </span>
+        ) : null}
+        <span className={`talk-grammar ${grammarOk ? 'ok' : 'warn'}`}>
+          {grammarOk ? <Check size={12} /> : <AlertCircle size={12} />}
+          {grammarOk ? '没有明显语法错误' : `语法/用词 ${issues.length || 1} 处`}
+        </span>
+      </div>
+
+      {feedback.context_note ? (
+        <p className="talk-feedback-note">{feedback.context_note}</p>
+      ) : null}
+
+      {issues.length > 0 ? (
+        <ul className="talk-feedback-issues">
+          {issues.map((issue, index) => (
+            <li key={`${issue.correction ?? 'fix'}-${index}`}>
+              <div className="talk-issue-line">
+                {issue.original ? (
+                  <span className="talk-issue-original">{issue.original}</span>
+                ) : null}
+                {issue.original ? <ArrowRight size={12} /> : null}
+                <span className="talk-issue-fix">{issue.correction}</span>
+              </div>
+              {issue.note ? (
+                <span className="talk-issue-note">{issue.note}</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {feedback.comment ? (
+        <p className="talk-feedback-note">{feedback.comment}</p>
+      ) : null}
+
+      {showCorrected ? (
+        <div className="talk-feedback-corrected">
+          <span className="talk-feedback-label">
+            {grammarOk ? '更自然的说法' : '正确示例'}
+          </span>
+          <p>{corrected}</p>
+          <button
+            type="button"
+            className="talk-play"
+            onClick={onPlay}
+            title={playing ? '暂停' : '朗读示例'}
+          >
+            {playing ? <Pause size={13} /> : <Volume2 size={13} />}
+            {playing ? '暂停' : '朗读'}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
 }
 
 function extensionForMime(mime: string): string {
@@ -76,6 +169,7 @@ export default function ConversationPage(): ReactElement {
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
+  const latestFeedbackRef = useRef<HTMLDivElement | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const chunksRef = useRef<Blob[]>([])
@@ -126,8 +220,19 @@ export default function ConversationPage(): ReactElement {
     }
   }, [id])
 
+  const feedbackCountRef = useRef(0)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    // Show the new per-utterance feedback first; the assistant reply sits just
+    // below it and is also read aloud. Hints and the thinking bubble belong at
+    // the bottom, so only scroll to feedback when a new one appeared.
+    const count =
+      conversation?.turns.filter(
+        (turn) => turn.role === 'user' && turn.meta.feedback
+      ).length ?? 0
+    const useFeedback = count > feedbackCountRef.current
+    feedbackCountRef.current = count
+    const target = useFeedback ? latestFeedbackRef.current : messagesEndRef.current
+    target?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [conversation?.turns.length, uploading, hintPrompt])
 
   const autoSpokenRef = useRef<string | null>(null)
@@ -231,6 +336,34 @@ export default function ConversationPage(): ReactElement {
     const audio = audioRef.current
     if (!audio) return
     const key = `demo-${index}`
+    if (playingId === key) {
+      audio.pause()
+      setPlayingId(null)
+      return
+    }
+    try {
+      window.speechSynthesis?.cancel()
+    } catch {
+      /* ignore */
+    }
+    lastSpokenTextRef.current = sentence
+    audio.src = api.conversationTtsUrl(conversation.id, sentence)
+    void audio
+      .play()
+      .then(() => setPlayingId(key))
+      .catch(() => {
+        setPlayingId(null)
+        fallbackSpeak(sentence)
+      })
+  }
+
+  function playFeedback(turn: ConversationTurn): void {
+    if (!conversation) return
+    const sentence = (turn.meta.feedback?.corrected ?? '').trim()
+    if (!sentence) return
+    const audio = audioRef.current
+    if (!audio) return
+    const key = `feedback-${turn.id}`
     if (playingId === key) {
       audio.pause()
       setPlayingId(null)
@@ -549,6 +682,9 @@ export default function ConversationPage(): ReactElement {
 
   const active = conversation.status === 'active'
   const hintsUsed = conversation.turns.filter((turn) => turn.role === 'hint').length
+  const latestFeedbackTurnId = [...conversation.turns]
+    .reverse()
+    .find((turn) => turn.role === 'user' && turn.meta.feedback)?.id
   const practice = Array.isArray(conversation.report?.practice_sentences)
     ? conversation.report.practice_sentences
     : []
@@ -648,52 +784,74 @@ export default function ConversationPage(): ReactElement {
         <>
           <section className="panel talk-chat-panel">
             <div className="talk-messages">
-              {conversation.turns.map((turn) => (
-                <div className={`talk-msg ${turn.role}`} key={turn.id}>
-                  {turn.role !== 'user' ? (
-                    <div className="talk-msg-avatar">
-                      {turn.role === 'assistant' ? 'Echo' : '提示'}
-                    </div>
-                  ) : null}
-                  <div className="talk-msg-body">
-                    {turn.role === 'assistant' && !subtitlesOn ? (
-                      <div className="talk-bubble talk-bubble-hidden">
-                        <span className="talk-hidden-label">
-                          <Volume2 size={14} /> AI 语音回复
-                        </span>
+              {conversation.turns.map((turn) => {
+                const latestFeedback =
+                  turn.role === 'user' && turn.id === latestFeedbackTurnId
+                return (
+                  <div
+                    className={`talk-msg ${turn.role}${
+                      turn.role === 'user' && turn.meta.feedback
+                        ? ' has-feedback'
+                        : ''
+                    }`}
+                    key={turn.id}
+                    ref={latestFeedback ? latestFeedbackRef : undefined}
+                  >
+                    {turn.role !== 'user' ? (
+                      <div className="talk-msg-avatar">
+                        {turn.role === 'assistant' ? 'Echo' : '提示'}
+                      </div>
+                    ) : null}
+                    <div className="talk-msg-body">
+                      {turn.role === 'assistant' && !subtitlesOn ? (
+                        <div className="talk-bubble talk-bubble-hidden">
+                          <span className="talk-hidden-label">
+                            <Volume2 size={14} /> AI 语音回复
+                          </span>
+                          <button
+                            type="button"
+                            className="talk-reveal"
+                            onClick={() => setSubtitlesOn(true)}
+                          >
+                            显示字幕
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="talk-bubble">
+                          <p>{turn.text}</p>
+                          {turn.role === 'hint' && turn.meta.chinese ? (
+                            <p className="talk-hint-translation">
+                              {turn.meta.chinese}
+                            </p>
+                          ) : null}
+                        </div>
+                      )}
+                      <div className="talk-msg-actions">
                         <button
-                          type="button"
-                          className="talk-reveal"
-                          onClick={() => setSubtitlesOn(true)}
+                          className="talk-play"
+                          onClick={() => playTurn(turn)}
+                          title={playingId === turn.id ? '暂停' : '播放'}
                         >
-                          显示字幕
+                          {playingId === turn.id ? (
+                            <Pause size={13} />
+                          ) : (
+                            <Volume2 size={13} />
+                          )}
+                          {playingId === turn.id ? '暂停' : '播放'}
                         </button>
                       </div>
-                    ) : (
-                      <div className="talk-bubble">
-                        <p>{turn.text}</p>
-                        {turn.role === 'hint' && turn.meta.chinese ? (
-                          <p className="talk-hint-translation">{turn.meta.chinese}</p>
-                        ) : null}
-                      </div>
-                    )}
-                    <div className="talk-msg-actions">
-                      <button
-                        className="talk-play"
-                        onClick={() => playTurn(turn)}
-                        title={playingId === turn.id ? '暂停' : '播放'}
-                      >
-                        {playingId === turn.id ? (
-                          <Pause size={13} />
-                        ) : (
-                          <Volume2 size={13} />
-                        )}
-                        {playingId === turn.id ? '暂停' : '播放'}
-                      </button>
+                      {turn.role === 'user' && turn.meta.feedback ? (
+                        <TurnFeedbackCard
+                          feedback={turn.meta.feedback}
+                          original={turn.text}
+                          playing={playingId === `feedback-${turn.id}`}
+                          onPlay={() => playFeedback(turn)}
+                        />
+                      ) : null}
                     </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
 
               {uploading ? (
                 <div className="talk-msg assistant">
