@@ -71,26 +71,34 @@ def normalize_due(
     return local_due.astimezone(timezone.utc)
 
 
+def _format_days(days: int) -> str:
+    if days == 1:
+        return "明天"
+    if days == 2:
+        return "后天"
+    if days < 30:
+        return f"{days} 天"
+    if days < 365:
+        return f"{days / 30:.1f} 个月"
+    return f"{days / 365:.1f} 年"
+
+
 def format_interval(now: datetime, due: datetime) -> str:
-    seconds = max((due - now).total_seconds(), 0)
     local_now = now.astimezone()
     local_due = due.astimezone()
-    if (
-        seconds < 86400
-        and local_due.hour == 4
-        and local_due.date() == local_now.date() + timedelta(days=1)
-    ):
-        return "明天"
+    # Normalised review times always land on 04:00, so count calendar days.
+    # Rounding wall-clock hours made 1.5 and 2.5 days both read "2 天" even
+    # when the schedule differed by a whole day.
+    if local_due.hour == 4 and local_due.minute == 0 and local_due.second == 0:
+        days = (local_due.date() - local_now.date()).days
+        if days >= 1:
+            return _format_days(days)
+    seconds = max((due - now).total_seconds(), 0)
     if seconds < 3600:
         return f"{max(1, round(seconds / 60))} 分钟"
     if seconds < 86400:
         return f"{max(1, round(seconds / 3600))} 小时"
-    days = seconds / 86400
-    if days < 30:
-        return f"{max(1, round(days))} 天"
-    if days < 365:
-        return f"{days / 30:.1f} 个月"
-    return f"{days / 365:.1f} 年"
+    return _format_days(max(1, round(seconds / 86400)))
 
 
 def _card_from_row(row: Any, due_override: datetime | None = None) -> Card:
@@ -106,9 +114,30 @@ def _card_from_row(row: Any, due_override: datetime | None = None) -> Card:
     )
 
 
+def _prepare_card(card: Card, now: datetime) -> Card:
+    """Make due daily reviews use FSRS's long-term formula.
+
+    FSRS switches to its short-term (same-day) formula whenever the integer
+    number of days since the last review is 0. Learning steps are disabled
+    here, so every interval is at least a day, but a card normalised to 04:00
+    is often reviewed less than 24h after the previous session. The short-term
+    formula barely moves stability, so Again/Hard/Good/Easy all collapse onto
+    the one-day minimum. A due card is a long-term review: backdate
+    ``last_review`` just over a day so the scheduler takes the long-term path.
+    """
+    if (
+        card.state == State.Review
+        and card.last_review is not None
+        and card.due <= now
+        and now - card.last_review < timedelta(days=1)
+    ):
+        card.last_review = now - timedelta(days=1, seconds=1)
+    return card
+
+
 def previews(row: Any, now: datetime | None = None) -> list[dict[str, Any]]:
     now = now or now_utc()
-    card = _card_from_row(row)
+    card = _prepare_card(_card_from_row(row), now)
     result: list[dict[str, Any]] = []
     for rating in (1, 2, 3, 4):
         next_card, _log = scheduler.review_card(
@@ -133,7 +162,7 @@ def apply_review(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     now = now or now_utc()
-    card = _card_from_row(row)
+    card = _prepare_card(_card_from_row(row), now)
     next_card, _log = scheduler.review_card(
         card,
         Rating(int(rating)),
