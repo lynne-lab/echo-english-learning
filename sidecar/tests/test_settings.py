@@ -18,6 +18,7 @@ class ConversationAutoStopSettingsTests(unittest.TestCase):
         values = self._read({})
         self.assertTrue(values["conversation_auto_stop"])
         self.assertEqual(values["conversation_auto_stop_seconds"], 1.5)
+        self.assertEqual(values["conversation_hint_seconds"], 20)
 
     def test_reads_stored_values(self) -> None:
         values = self._read(
@@ -34,9 +35,11 @@ class ConversationAutoStopSettingsTests(unittest.TestCase):
             {
                 "conversation_auto_stop": "1",
                 "conversation_auto_stop_seconds": "20",
+                "conversation_hint_seconds": "120",
             }
         )
         self.assertEqual(values["conversation_auto_stop_seconds"], 10.0)
+        self.assertEqual(values["conversation_hint_seconds"], 60)
 
     def test_patch_writes_settings(self) -> None:
         store: dict[str, str] = {}
@@ -56,11 +59,13 @@ class ConversationAutoStopSettingsTests(unittest.TestCase):
                 api.SettingsPatch(
                     conversation_auto_stop=False,
                     conversation_auto_stop_seconds=2.5,
+                    conversation_hint_seconds=45,
                 )
             )
 
         self.assertEqual(store["conversation_auto_stop"], "0")
         self.assertEqual(store["conversation_auto_stop_seconds"], "2.5")
+        self.assertEqual(store["conversation_hint_seconds"], "45")
 
 
 if __name__ == "__main__":

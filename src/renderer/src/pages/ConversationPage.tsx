@@ -189,6 +189,7 @@ export default function ConversationPage(): ReactElement {
   )
   const [autoStopEnabled, setAutoStopEnabled] = useState(true)
   const [autoStopSeconds, setAutoStopSeconds] = useState(1.5)
+  const [hintSeconds, setHintSeconds] = useState(20)
   const [expandedDrill, setExpandedDrill] = useState<number | null>(null)
   const [drillRecording, setDrillRecording] = useState<number | null>(null)
   const [drillBusy, setDrillBusy] = useState<number | null>(null)
@@ -226,6 +227,7 @@ export default function ConversationPage(): ReactElement {
       .then((settings) => {
         setAutoStopEnabled(settings.conversation_auto_stop)
         setAutoStopSeconds(settings.conversation_auto_stop_seconds)
+        setHintSeconds(settings.conversation_hint_seconds)
       })
       .catch(() => undefined)
   }, [])
@@ -295,7 +297,10 @@ export default function ConversationPage(): ReactElement {
   useEffect(() => {
     if (!conversation || conversation.status !== 'active') return
     if (recording || uploading || hintPrompt || hintSuppressed || finishing) return
-    const timer = window.setTimeout(() => setHintPrompt(true), 20000)
+    const timer = window.setTimeout(
+      () => setHintPrompt(true),
+      hintSeconds * 1000
+    )
     return () => window.clearTimeout(timer)
   }, [
     conversation?.turns.length,
@@ -304,7 +309,8 @@ export default function ConversationPage(): ReactElement {
     uploading,
     hintPrompt,
     hintSuppressed,
-    finishing
+    finishing,
+    hintSeconds
   ])
 
   useEffect(() => {
@@ -1004,7 +1010,7 @@ export default function ConversationPage(): ReactElement {
                   ? autoStopEnabled
                     ? `停顿约 ${autoStopSeconds} 秒会自动结束；也可以再点一次立即结束。`
                     : '再点一次麦克风结束录音（已在设置里关闭停顿自动结束）。'
-                  : 'AI 会等你开口；长时间没说话时，它会问要不要给提示。'}
+                  : `AI 会等你开口；${hintSeconds} 秒没有回复时，它会问要不要给提示。`}
               </p>
             </div>
           </section>

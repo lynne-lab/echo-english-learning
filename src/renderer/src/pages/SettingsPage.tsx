@@ -117,6 +117,18 @@ export default function SettingsPage(): ReactElement {
     }
   }
 
+  const handleHintSeconds = async (seconds: number): Promise<void> => {
+    try {
+      const updated = await api.patchSettings({
+        conversation_hint_seconds: seconds
+      })
+      setSettings(updated)
+      push(`没有回复 ${seconds} 秒后提示`, 'success')
+    } catch (changeError) {
+      push(errorMessage(changeError), 'error')
+    }
+  }
+
   const handleAzureSave = async (): Promise<void> => {
     if (!settings) return
     const region = azureRegion.trim().toLowerCase()
@@ -426,8 +438,8 @@ export default function SettingsPage(): ReactElement {
               <Mic size={18} />
             </div>
             <div>
-              <h2>口语对话录音</h2>
-              <p>控制说完一句后，录音是否在停顿一段时间后自动结束。</p>
+              <h2>口语对话</h2>
+              <p>控制录音结束方式，以及长时间没有回复时的提示时机。</p>
             </div>
           </div>
 
@@ -461,6 +473,25 @@ export default function SettingsPage(): ReactElement {
           <p className="hint">
             关闭后需要用麦克风按钮手动结束。一直不说话时仍会在 8
             秒后自动结束，单次录音最长 55 秒。
+          </p>
+
+          <label className="field">
+            <span>没有回复时提示</span>
+            <select
+              value={settings.conversation_hint_seconds}
+              onChange={(event) =>
+                void handleHintSeconds(Number(event.target.value))
+              }
+            >
+              {[10, 15, 20, 30, 45, 60].map((seconds) => (
+                <option key={seconds} value={seconds}>
+                  {seconds} 秒
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="hint">
+            超过这个时间没有开口，AI 会问你要不要给一点提示。
           </p>
         </section>
 

@@ -148,6 +148,7 @@ export const api = {
     daily_new_limit?: number
     conversation_auto_stop?: boolean
     conversation_auto_stop_seconds?: number
+    conversation_hint_seconds?: number
     azure_speech_key?: string
     azure_speech_region?: string
     tencent_speech_app_id?: string

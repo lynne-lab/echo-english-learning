@@ -38,7 +38,7 @@ MODEL_IDS = {model["id"] for model in WHISPER_MODELS}
 # Bump when the clip extraction logic changes so stale WAVs are ignored.
 CLIP_VERSION = 2
 
-app = FastAPI(title="Echo Sidecar", version="1.1.5")
+app = FastAPI(title="Echo Sidecar", version="1.1.6")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -65,7 +65,7 @@ app.include_router(favorites_router)
 def health() -> dict[str, Any]:
     return {
         "ok": True,
-        "version": "1.1.5",
+        "version": "1.1.6",
         "whisper_model": db.get_setting("whisper_model", "small.en"),
         "device": runtime.get("device") or "auto",
         "model_loaded": runtime.get("model"),
@@ -687,9 +687,14 @@ def _conversation_settings() -> dict[str, Any]:
         )
     except ValueError:
         seconds = 1.5
+    try:
+        hint_seconds = int(db.get_setting("conversation_hint_seconds", "20") or 20)
+    except ValueError:
+        hint_seconds = 20
     return {
         "conversation_auto_stop": enabled,
         "conversation_auto_stop_seconds": min(max(seconds, 0.5), 10.0),
+        "conversation_hint_seconds": min(max(hint_seconds, 5), 60),
     }
 
 
@@ -724,6 +729,7 @@ class SettingsPatch(BaseModel):
     conversation_auto_stop_seconds: float | None = Field(
         default=None, ge=0.5, le=10
     )
+    conversation_hint_seconds: int | None = Field(default=None, ge=5, le=60)
     azure_speech_key: str | None = None
     azure_speech_region: str | None = Field(default=None, max_length=64)
     tencent_speech_app_id: str | None = Field(default=None, max_length=32)
@@ -753,6 +759,10 @@ def patch_settings(payload: SettingsPatch) -> dict[str, Any]:
         db.set_setting(
             "conversation_auto_stop_seconds",
             str(payload.conversation_auto_stop_seconds),
+        )
+    if payload.conversation_hint_seconds is not None:
+        db.set_setting(
+            "conversation_hint_seconds", str(payload.conversation_hint_seconds)
         )
     if payload.azure_speech_key is not None:
         key = payload.azure_speech_key.strip()
