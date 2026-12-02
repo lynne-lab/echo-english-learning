@@ -20,7 +20,8 @@ import {
   Play,
   RotateCcw,
   ScanText,
-  Sparkles
+  Sparkles,
+  Star
 } from 'lucide-react'
 import { api, sentenceClipUrl } from '../api'
 import { DiffedSentence, ErrorChips } from '../components/GradeDiff'
@@ -242,6 +243,7 @@ export default function DictationPage(): ReactElement {
   const [clipDuration, setClipDuration] = useState(0)
   const [speed, setSpeed] = useState(1)
   const [jumpOpen, setJumpOpen] = useState(false)
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => new Set())
 
   const [selectedWord, setSelectedWord] = useState<{
     word: string
@@ -285,6 +287,19 @@ export default function DictationPage(): ReactElement {
       cancelled = true
     }
   }, [phase, material?.id, mode])
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .favoriteIds()
+      .then((ids) => {
+        if (!cancelled) setFavoriteIds(new Set(ids))
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [id])
 
   useEffect(() => {
     if (!id) return
@@ -636,6 +651,32 @@ export default function DictationPage(): ReactElement {
       if (lookupSeqRef.current === seq) push(errorMessage(error), 'error')
     } finally {
       if (lookupSeqRef.current === seq) setWordAdding(false)
+    }
+  }
+
+  const toggleFavorite = async (): Promise<void> => {
+    if (!currentItem) return
+    const sentenceId = currentItem.sentence_id
+    const active = favoriteIds.has(sentenceId)
+    setFavoriteIds((previous) => {
+      const next = new Set(previous)
+      if (active) next.delete(sentenceId)
+      else next.add(sentenceId)
+      return next
+    })
+    try {
+      if (active) await api.removeFavorite(sentenceId)
+      else await api.addFavorite(sentenceId)
+      window.dispatchEvent(new Event('echo:favorites-changed'))
+      push(active ? '已取消收藏' : '已收藏句子', 'success')
+    } catch (favoriteError) {
+      setFavoriteIds((previous) => {
+        const next = new Set(previous)
+        if (active) next.add(sentenceId)
+        else next.delete(sentenceId)
+        return next
+      })
+      push(errorMessage(favoriteError), 'error')
     }
   }
 
@@ -1084,6 +1125,25 @@ export default function DictationPage(): ReactElement {
                 </div>
               ) : null}
             </div>
+            <button
+              type="button"
+              className={`btn-icon dictation-favorite${
+                favoriteIds.has(currentItem.sentence_id) ? ' active' : ''
+              }`}
+              title={
+                favoriteIds.has(currentItem.sentence_id) ? '取消收藏' : '收藏这句'
+              }
+              onClick={() => void toggleFavorite()}
+            >
+              <Star
+                size={16}
+                fill={
+                  favoriteIds.has(currentItem.sentence_id)
+                    ? 'currentColor'
+                    : 'none'
+                }
+              />
+            </button>
           </div>
         </div>
         <div className="dictation-header-progress">

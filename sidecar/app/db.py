@@ -227,7 +227,20 @@ CREATE INDEX IF NOT EXISTS idx_occurrences_word ON word_occurrences(word_id);
 CREATE INDEX IF NOT EXISTS idx_occurrences_sentence ON word_occurrences(sentence_id);
 CREATE INDEX IF NOT EXISTS idx_review_cards_due ON review_cards(due);
 CREATE INDEX IF NOT EXISTS idx_review_logs_reviewed ON review_logs(reviewed_at);
+CREATE TABLE IF NOT EXISTS sentence_favorites (
+    id TEXT PRIMARY KEY,
+    sentence_id TEXT NOT NULL UNIQUE,
+    material_id TEXT NOT NULL,
+    material_title TEXT,
+    text TEXT NOT NULL,
+    start REAL,
+    end REAL,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_dictation_sessions_created ON dictation_sessions(created_at);
+CREATE INDEX IF NOT EXISTS idx_sentence_favorites_created
+    ON sentence_favorites(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_dictation_attempts_session ON dictation_attempts(session_id);
 CREATE INDEX IF NOT EXISTS idx_recordings_sentence ON recordings(sentence_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_recordings_material ON recordings(material_id);

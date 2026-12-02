@@ -73,6 +73,7 @@ hiddenimports += [
     "sidecar.app.tencent_speech",
     "sidecar.app.shadow_review",
     "sidecar.app.shadow_review_api",
+    "sidecar.app.favorites_api",
     "sidecar.app.llm",
     "sidecar.app.conversation",
     "sidecar.app.conversation_api",

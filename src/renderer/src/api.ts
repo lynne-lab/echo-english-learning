@@ -10,6 +10,7 @@ import type {
   DictationSessionDetail,
   DictationSessionSummary,
   DictionaryEntry,
+  FavoriteSentence,
   Health,
   LearningProgress,
   Material,
@@ -339,6 +340,23 @@ export const api = {
     ),
 
   studyPlan: () => request<StudyPlanResponse>('/api/plan'),
+  favorites: () => request<FavoriteSentence[]>('/api/favorites'),
+  favoriteIds: () => request<string[]>('/api/favorites/ids'),
+  addFavorite: (sentenceId: string) =>
+    request<FavoriteSentence>('/api/favorites', {
+      method: 'POST',
+      body: JSON.stringify({ sentence_id: sentenceId })
+    }),
+  removeFavorite: (sentenceId: string) =>
+    request<{ ok: boolean }>(
+      `/api/favorites/${encodeURIComponent(sentenceId)}`,
+      { method: 'DELETE' }
+    ),
+  removeFavorites: (sentenceIds: string[]) =>
+    request<{ removed: number }>('/api/favorites/remove', {
+      method: 'POST',
+      body: JSON.stringify({ sentence_ids: sentenceIds })
+    }),
   startStudyPlan: (materialId: string | null) =>
     request<StudyPlanResponse>('/api/plan', {
       method: 'POST',

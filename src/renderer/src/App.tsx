@@ -8,6 +8,7 @@ import { ToastProvider } from './components/Toast'
 import ConversationPage from './pages/ConversationPage'
 import DictationHomePage from './pages/DictationHomePage'
 import DictationPage from './pages/DictationPage'
+import FavoritesPage from './pages/FavoritesPage'
 import LibraryPage from './pages/LibraryPage'
 import PlanPage from './pages/PlanPage'
 import PlayerPage from './pages/PlayerPage'
@@ -85,6 +86,7 @@ function Shell(): ReactElement {
           <Route path="/talk" element={<TalkHomePage />} />
           <Route path="/talk/:id" element={<ConversationPage />} />
           <Route path="/words" element={<WordsPage />} />
+          <Route path="/favorites" element={<FavoritesPage />} />
           <Route path="/stats" element={<StatsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/plan" replace />} />

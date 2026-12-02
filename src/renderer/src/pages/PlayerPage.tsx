@@ -27,6 +27,7 @@ import {
   RefreshCw,
   Repeat2,
   Rewind,
+  Star,
   X
 } from 'lucide-react'
 import { api, mediaUrl } from '../api'
@@ -140,6 +141,7 @@ export default function PlayerPage(): ReactElement {
   const [dictLoading, setDictLoading] = useState(false)
   const [added, setAdded] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => new Set())
 
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null)
   const wordClickTimerRef = useRef<number | null>(null)
@@ -234,6 +236,19 @@ export default function PlayerPage(): ReactElement {
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+    }
+  }, [id, reloadKey])
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .favoriteIds()
+      .then((ids) => {
+        if (!cancelled) setFavoriteIds(new Set(ids))
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
     }
   }, [id, reloadKey])
 
@@ -606,6 +621,30 @@ export default function PlayerPage(): ReactElement {
       push(errorMessage(error), 'error')
     } finally {
       setAdding(false)
+    }
+  }
+
+  const toggleFavorite = async (sentence: Sentence): Promise<void> => {
+    const active = favoriteIds.has(sentence.id)
+    setFavoriteIds((previous) => {
+      const next = new Set(previous)
+      if (active) next.delete(sentence.id)
+      else next.add(sentence.id)
+      return next
+    })
+    try {
+      if (active) await api.removeFavorite(sentence.id)
+      else await api.addFavorite(sentence.id)
+      window.dispatchEvent(new Event('echo:favorites-changed'))
+      push(active ? '已取消收藏' : '已收藏句子', 'success')
+    } catch (favoriteError) {
+      setFavoriteIds((previous) => {
+        const next = new Set(previous)
+        if (active) next.add(sentence.id)
+        else next.delete(sentence.id)
+        return next
+      })
+      push(errorMessage(favoriteError), 'error')
     }
   }
 
@@ -1042,12 +1081,35 @@ export default function PlayerPage(): ReactElement {
                         )}
                       </div>
 
-                      <div className="sentence-actions">
+                      <div
+                        className={`sentence-actions${
+                          favoriteIds.has(sentence.id) ? ' has-favorite' : ''
+                        }`}
+                      >
                         {sentence.original_text && sentence.original_text !== sentence.text ? (
                           <span className="edited-badge" title={`原始转写：${sentence.original_text}`}>
                             已校对
                           </span>
                         ) : null}
+                        <button
+                          className={`btn-icon${favoriteIds.has(sentence.id) ? ' favorite' : ''}`}
+                          title={
+                            favoriteIds.has(sentence.id) ? '取消收藏' : '收藏句子'
+                          }
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            void toggleFavorite(sentence)
+                          }}
+                        >
+                          <Star
+                            size={15}
+                            fill={
+                              favoriteIds.has(sentence.id)
+                                ? 'currentColor'
+                                : 'none'
+                            }
+                          />
+                        </button>
                         <button
                           className="btn-icon"
                           title="循环这一句"

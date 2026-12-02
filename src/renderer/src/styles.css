@@ -1225,6 +1225,15 @@ a {
   display: inline-flex;
 }
 
+.dictation-favorite {
+  color: var(--faint);
+}
+
+.dictation-favorite:hover,
+.dictation-favorite.active {
+  color: var(--warning);
+}
+
 .sentence-jump-trigger {
   display: inline-flex;
   align-items: center;
@@ -1455,6 +1464,14 @@ a {
   gap: 2px;
   opacity: 0.18;
   transition: opacity 0.14s ease;
+}
+
+.sentence-actions.has-favorite {
+  opacity: 1;
+}
+
+.sentence-actions .btn-icon.favorite {
+  color: var(--warning);
 }
 
 .sentence-row:hover .sentence-actions,

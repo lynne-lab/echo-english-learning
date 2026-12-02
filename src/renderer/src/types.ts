@@ -32,6 +32,18 @@ export interface Sentence {
   words_json: string | null
 }
 
+export interface FavoriteSentence {
+  id: string
+  sentence_id: string
+  material_id: string
+  material_title: string | null
+  text: string
+  start: number | null
+  end: number | null
+  created_at: string
+  available: boolean
+}
+
 export interface DictionaryEntry {
   found: boolean
   word: string

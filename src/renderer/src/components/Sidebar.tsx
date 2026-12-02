@@ -17,6 +17,7 @@ import {
   Repeat2,
   Settings2,
   ShieldCheck,
+  Star,
   StickyNote
 } from 'lucide-react'
 import { api } from '../api'
@@ -29,6 +30,7 @@ const items = [
   { to: '/review', label: '今日复习', icon: Repeat2, badge: true },
   { to: '/dictation', label: '默写', icon: PenLine },
   { to: '/words', label: '生词本', icon: BookMarked },
+  { to: '/favorites', label: '收藏', icon: Star },
   { to: '/stats', label: '学习统计', icon: Activity },
   { to: '/library', label: '素材库', icon: LibraryBig },
   { to: '/settings', label: '设置', icon: Settings2 }
