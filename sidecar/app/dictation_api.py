@@ -35,9 +35,12 @@ STOPWORDS = {
 def _pair_replace(
     expected_words: list[str], actual_words: list[str]
 ) -> list[tuple[str | None, str | None, float]]:
-    pairs: list[tuple[str | None, str | None, float]] = []
+    # Match similar spellings first, then pair whatever is left in order as
+    # wrong words. Without the second step a substitution like it → we became
+    # "missing" + "extra", which counted the same mistake twice in accuracy.
+    assigned: list[tuple[str, str, float] | None] = [None] * len(expected_words)
     used: set[int] = set()
-    for expected in expected_words:
+    for position, expected in enumerate(expected_words):
         best_index = None
         best_ratio = 0.0
         for index, actual in enumerate(actual_words):
@@ -51,9 +54,24 @@ def _pair_replace(
                 best_index = index
         if best_index is not None and best_ratio >= 0.55:
             used.add(best_index)
-            pairs.append((expected, actual_words[best_index], best_ratio))
+            assigned[position] = (expected, actual_words[best_index], best_ratio)
+
+    unmatched_positions = [i for i, pair in enumerate(assigned) if pair is None]
+    unmatched_actual = [i for i in range(len(actual_words)) if i not in used]
+    for position, actual_index in zip(unmatched_positions, unmatched_actual):
+        assigned[position] = (
+            expected_words[position],
+            actual_words[actual_index],
+            0.0,
+        )
+        used.add(actual_index)
+
+    pairs: list[tuple[str | None, str | None, float]] = []
+    for position, pair in enumerate(assigned):
+        if pair is not None:
+            pairs.append(pair)
         else:
-            pairs.append((expected, None, 0.0))
+            pairs.append((expected_words[position], None, 0.0))
     for index, actual in enumerate(actual_words):
         if index not in used:
             pairs.append((None, actual, 0.0))
