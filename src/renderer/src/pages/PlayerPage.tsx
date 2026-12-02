@@ -35,71 +35,16 @@ import { useToast } from '../components/Toast'
 import WordPanel from '../components/WordPanel'
 import type { DictionaryEntry, Material, Sentence } from '../types'
 import {
+  alignWordTimings,
   errorMessage,
   formatDuration,
+  parseWordTimings,
   sentencePlaybackEnd,
   speakWord,
   stripWord
 } from '../utils'
 
 const SPEEDS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5]
-
-type WordTiming = { w: string; s: number; e: number }
-
-function normalizeWord(value: string): string {
-  return stripWord(value).toLowerCase()
-}
-
-function parseWordTimings(sentence: Sentence): WordTiming[] {
-  if (!sentence.words_json) return []
-  try {
-    const data: unknown = JSON.parse(sentence.words_json)
-    if (!Array.isArray(data)) return []
-    return data
-      .filter(
-        (item): item is { w?: unknown; s: number; e: number } =>
-          Boolean(item) &&
-          typeof item === 'object' &&
-          typeof (item as { s?: unknown }).s === 'number' &&
-          typeof (item as { e?: unknown }).e === 'number'
-      )
-      .map((item) => ({
-        w: String(item.w ?? ''),
-        s: Number(item.s),
-        e: Number(item.e)
-      }))
-  } catch {
-    return []
-  }
-}
-
-/** Align the rendered sentence's word tokens with Whisper's word timings. */
-function alignWordTimings(
-  text: string,
-  timings: WordTiming[]
-): Array<number | null> {
-  const tokens = text.match(/[A-Za-z]+(?:['’\-][A-Za-z]+)*/g) ?? []
-  const aligned: Array<number | null> = []
-  let cursor = 0
-  for (const token of tokens) {
-    const target = normalizeWord(token)
-    let found = -1
-    for (
-      let index = cursor;
-      index < Math.min(timings.length, cursor + 5);
-      index += 1
-    ) {
-      if (normalizeWord(timings[index].w) === target) {
-        found = index
-        break
-      }
-    }
-    if (found === -1 && cursor < timings.length) found = cursor
-    aligned.push(found >= 0 ? found : null)
-    if (found >= 0) cursor = found + 1
-  }
-  return aligned
-}
 
 export default function PlayerPage(): ReactElement {
   const { id } = useParams<{ id: string }>()

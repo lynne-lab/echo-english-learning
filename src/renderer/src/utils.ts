@@ -1,3 +1,5 @@
+import type { Sentence } from './types'
+
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
     return '--:--'
@@ -63,6 +65,63 @@ export function speakWord(word: string): void {
 
 export function stripWord(raw: string): string {
   return raw.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '')
+}
+
+export type WordTiming = { w: string; s: number; e: number }
+
+function normalizeWord(value: string): string {
+  return stripWord(value).toLowerCase()
+}
+
+export function parseWordTimings(sentence: Sentence): WordTiming[] {
+  if (!sentence.words_json) return []
+  try {
+    const data: unknown = JSON.parse(sentence.words_json)
+    if (!Array.isArray(data)) return []
+    return data
+      .filter(
+        (item): item is { w?: unknown; s: number; e: number } =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as { s?: unknown }).s === 'number' &&
+          typeof (item as { e?: unknown }).e === 'number'
+      )
+      .map((item) => ({
+        w: String(item.w ?? ''),
+        s: Number(item.s),
+        e: Number(item.e)
+      }))
+  } catch {
+    return []
+  }
+}
+
+/** Align the rendered sentence's word tokens with Whisper's word timings. */
+export function alignWordTimings(
+  text: string,
+  timings: WordTiming[]
+): Array<number | null> {
+  const tokens = text.match(/[A-Za-z]+(?:['’\-][A-Za-z]+)*/g) ?? []
+  const aligned: Array<number | null> = []
+  let cursor = 0
+  for (const token of tokens) {
+    const target = normalizeWord(token)
+    let found = -1
+    for (
+      let index = cursor;
+      index < Math.min(timings.length, cursor + 5);
+      index += 1
+    ) {
+      if (normalizeWord(timings[index].w) === target) {
+        found = index
+        break
+      }
+    }
+    if (found === -1 && cursor < timings.length) found = cursor
+    aligned.push(found >= 0 ? found : null)
+    if (found >= 0) cursor = found + 1
+  }
+  return aligned
 }
 
 export function errorMessage(error: unknown): string {

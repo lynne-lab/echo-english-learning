@@ -3,7 +3,8 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactElement
+  type ReactElement,
+  type ReactNode
 } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
@@ -38,7 +39,12 @@ import type {
   Sentence,
   ShadowCoverage
 } from '../types'
-import { errorMessage, formatDate } from '../utils'
+import {
+  alignWordTimings,
+  errorMessage,
+  formatDate,
+  parseWordTimings
+} from '../utils'
 
 const ORIGINAL_COLOR = '#3987e5'
 const USER_COLOR = '#d95926'
@@ -467,6 +473,63 @@ export default function ShadowingPage(): ReactElement {
       .catch(() => setAudioError('无法播放原句音频'))
   }
 
+  const playFromWord = (
+    sentence: Sentence,
+    timing: { s: number } | null
+  ): void => {
+    const audio = originalAudioRef.current
+    if (!audio) return
+    stopBoth()
+    setAudioError(null)
+    abRef.current = false
+    // The clip is cut from 100ms before the sentence, so word timings are
+    // offset by that pre-roll within the clip.
+    const clipStart = Math.max(0, sentence.start - 0.1)
+    const offset = Math.max(0, (timing?.s ?? sentence.start) - clipStart)
+    const play = (): void => {
+      const limit = Number.isFinite(audio.duration)
+        ? audio.duration
+        : Math.max(0.1, sentence.end - clipStart + 0.45)
+      audio.currentTime = Math.min(offset, Math.max(0, limit - 0.01))
+      void audio
+        .play()
+        .then(() => setOriginalPlaying(true))
+        .catch(() => setAudioError('无法播放原句音频'))
+    }
+    if (audio.readyState >= 1) play()
+    else audio.addEventListener('loadedmetadata', play, { once: true })
+  }
+
+  const renderSentenceTokens = (sentence: Sentence): ReactNode => {
+    const parts = sentence.text.split(/([A-Za-z]+(?:['’\-][A-Za-z]+)*)/g)
+    const timings = parseWordTimings(sentence)
+    const aligned = alignWordTimings(sentence.text, timings)
+    let ordinal = 0
+    return parts.map((part, index) => {
+      if (!/^[A-Za-z]/.test(part)) return <span key={index}>{part}</span>
+      const timingIndex = aligned[ordinal]
+      ordinal += 1
+      const timing =
+        timingIndex !== null && timingIndex !== undefined
+          ? timings[timingIndex]
+          : null
+      return (
+        <button
+          key={index}
+          type="button"
+          className="word-token"
+          title={timing ? '双击从这里播放' : undefined}
+          onDoubleClick={(event) => {
+            event.stopPropagation()
+            playFromWord(sentence, timing)
+          }}
+        >
+          {part}
+        </button>
+      )
+    })
+  }
+
   const playUser = (): void => {
     if (!selectedRecording) return
     const audio = userAudioRef.current
@@ -841,7 +904,9 @@ export default function ShadowingPage(): ReactElement {
 
       <section className="shadow-sentence-card">
         <span className="shadow-kicker">CURRENT SENTENCE</span>
-        <p className="shadow-sentence-text">{currentSentence.text}</p>
+        <p className="shadow-sentence-text">
+          {renderSentenceTokens(currentSentence)}
+        </p>
         <div className="shadow-sentence-meta">
           <span>
             {formatDurationLabel(currentSentence.start)} –{' '}
