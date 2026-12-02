@@ -187,6 +187,8 @@ export default function ConversationPage(): ReactElement {
   const [revealedTurnIds, setRevealedTurnIds] = useState<Set<string>>(
     () => new Set()
   )
+  const [autoStopEnabled, setAutoStopEnabled] = useState(true)
+  const [autoStopSeconds, setAutoStopSeconds] = useState(1.5)
   const [expandedDrill, setExpandedDrill] = useState<number | null>(null)
   const [drillRecording, setDrillRecording] = useState<number | null>(null)
   const [drillBusy, setDrillBusy] = useState<number | null>(null)
@@ -217,6 +219,16 @@ export default function ConversationPage(): ReactElement {
   const drillAutoStopRef = useRef<number | null>(null)
   const drillSentenceRef = useRef('')
   const lastSpokenTextRef = useRef('')
+
+  useEffect(() => {
+    api
+      .settings()
+      .then((settings) => {
+        setAutoStopEnabled(settings.conversation_auto_stop)
+        setAutoStopSeconds(settings.conversation_auto_stop_seconds)
+      })
+      .catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     if (!id) return
@@ -530,7 +542,12 @@ export default function ConversationPage(): ReactElement {
           lastSoundRef.current = now
         }
         const elapsed = (now - startedAtRef.current) / 1000
-        if (spokeRef.current && now - lastSoundRef.current > 1600 && elapsed > 0.8) {
+        if (
+          autoStopEnabled &&
+          spokeRef.current &&
+          now - lastSoundRef.current > autoStopSeconds * 1000 &&
+          elapsed > 0.8
+        ) {
           stopRecording()
         } else if (!spokeRef.current && elapsed > 8) {
           // Still send quiet speech to Whisper instead of discarding it.
@@ -984,7 +1001,9 @@ export default function ConversationPage(): ReactElement {
               </strong>
               <p>
                 {recording
-                  ? '停顿约 1.5 秒会自动结束；也可以再点一次立即结束。'
+                  ? autoStopEnabled
+                    ? `停顿约 ${autoStopSeconds} 秒会自动结束；也可以再点一次立即结束。`
+                    : '再点一次麦克风结束录音（已在设置里关闭停顿自动结束）。'
                   : 'AI 会等你开口；长时间没说话时，它会问要不要给提示。'}
               </p>
             </div>

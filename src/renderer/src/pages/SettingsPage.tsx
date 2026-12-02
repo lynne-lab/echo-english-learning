@@ -8,6 +8,7 @@ import {
   FolderOpen,
   KeyRound,
   Loader2,
+  Mic,
   RefreshCw,
   Repeat2,
   Server,
@@ -89,6 +90,28 @@ export default function SettingsPage(): ReactElement {
       setSettings(updated)
       push(`每日新词上限已设为 ${limit} 个`, 'success')
       window.dispatchEvent(new Event('echo:review-changed'))
+    } catch (changeError) {
+      push(errorMessage(changeError), 'error')
+    }
+  }
+
+  const handleAutoStopToggle = async (enabled: boolean): Promise<void> => {
+    try {
+      const updated = await api.patchSettings({ conversation_auto_stop: enabled })
+      setSettings(updated)
+      push(enabled ? '已开启停顿自动结束' : '已关闭停顿自动结束', 'success')
+    } catch (changeError) {
+      push(errorMessage(changeError), 'error')
+    }
+  }
+
+  const handleAutoStopSeconds = async (seconds: number): Promise<void> => {
+    try {
+      const updated = await api.patchSettings({
+        conversation_auto_stop_seconds: seconds
+      })
+      setSettings(updated)
+      push(`停顿 ${seconds} 秒后自动结束录音`, 'success')
     } catch (changeError) {
       push(errorMessage(changeError), 'error')
     }
@@ -394,6 +417,50 @@ export default function SettingsPage(): ReactElement {
           </label>
           <p className="hint">
             新词首次评分后会进入 FSRS 间隔重复队列，按记忆稳定性自动安排下次复习时间。
+          </p>
+        </section>
+
+        <section className="settings-card">
+          <div className="settings-card-header">
+            <div className="settings-icon">
+              <Mic size={18} />
+            </div>
+            <div>
+              <h2>口语对话录音</h2>
+              <p>控制说完一句后，录音是否在停顿一段时间后自动结束。</p>
+            </div>
+          </div>
+
+          <label className="settings-toggle">
+            <span>停顿自动结束</span>
+            <input
+              type="checkbox"
+              checked={settings.conversation_auto_stop}
+              onChange={(event) =>
+                void handleAutoStopToggle(event.target.checked)
+              }
+            />
+          </label>
+
+          <label className="field">
+            <span>停顿多久后结束</span>
+            <select
+              value={settings.conversation_auto_stop_seconds}
+              onChange={(event) =>
+                void handleAutoStopSeconds(Number(event.target.value))
+              }
+              disabled={!settings.conversation_auto_stop}
+            >
+              {[1, 1.5, 2, 2.5, 3, 5].map((seconds) => (
+                <option key={seconds} value={seconds}>
+                  {seconds} 秒
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="hint">
+            关闭后需要用麦克风按钮手动结束。一直不说话时仍会在 8
+            秒后自动结束，单次录音最长 55 秒。
           </p>
         </section>
 

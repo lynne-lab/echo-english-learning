@@ -38,7 +38,7 @@ MODEL_IDS = {model["id"] for model in WHISPER_MODELS}
 # Bump when the clip extraction logic changes so stale WAVs are ignored.
 CLIP_VERSION = 2
 
-app = FastAPI(title="Echo Sidecar", version="1.1.4")
+app = FastAPI(title="Echo Sidecar", version="1.1.5")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -65,7 +65,7 @@ app.include_router(favorites_router)
 def health() -> dict[str, Any]:
     return {
         "ok": True,
-        "version": "1.1.4",
+        "version": "1.1.5",
         "whisper_model": db.get_setting("whisper_model", "small.en"),
         "device": runtime.get("device") or "auto",
         "model_loaded": runtime.get("model"),
@@ -679,6 +679,20 @@ def _speech_settings() -> dict[str, Any]:
     }
 
 
+def _conversation_settings() -> dict[str, Any]:
+    enabled = db.get_setting("conversation_auto_stop", "1") != "0"
+    try:
+        seconds = float(
+            db.get_setting("conversation_auto_stop_seconds", "1.5") or 1.5
+        )
+    except ValueError:
+        seconds = 1.5
+    return {
+        "conversation_auto_stop": enabled,
+        "conversation_auto_stop_seconds": min(max(seconds, 0.5), 10.0),
+    }
+
+
 def _llm_settings() -> dict[str, Any]:
     values = shadow_review.llm_settings()
     return {
@@ -696,6 +710,7 @@ def get_settings() -> dict[str, Any]:
     return {
         "whisper_model": db.get_setting("whisper_model", "small.en"),
         "daily_new_limit": int(db.get_setting("daily_new_limit", "20") or 20),
+        **_conversation_settings(),
         **_speech_settings(),
         **_llm_settings(),
         "models": WHISPER_MODELS,
@@ -705,6 +720,10 @@ def get_settings() -> dict[str, Any]:
 class SettingsPatch(BaseModel):
     whisper_model: str | None = None
     daily_new_limit: int | None = Field(default=None, ge=0, le=200)
+    conversation_auto_stop: bool | None = None
+    conversation_auto_stop_seconds: float | None = Field(
+        default=None, ge=0.5, le=10
+    )
     azure_speech_key: str | None = None
     azure_speech_region: str | None = Field(default=None, max_length=64)
     tencent_speech_app_id: str | None = Field(default=None, max_length=32)
@@ -726,6 +745,15 @@ def patch_settings(payload: SettingsPatch) -> dict[str, Any]:
             jobs.change_model(payload.whisper_model)
     if payload.daily_new_limit is not None:
         db.set_setting("daily_new_limit", str(payload.daily_new_limit))
+    if payload.conversation_auto_stop is not None:
+        db.set_setting(
+            "conversation_auto_stop", "1" if payload.conversation_auto_stop else "0"
+        )
+    if payload.conversation_auto_stop_seconds is not None:
+        db.set_setting(
+            "conversation_auto_stop_seconds",
+            str(payload.conversation_auto_stop_seconds),
+        )
     if payload.azure_speech_key is not None:
         key = payload.azure_speech_key.strip()
         if key and len(key) < 8:

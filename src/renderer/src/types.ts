@@ -427,6 +427,8 @@ export interface WhisperModel {
 export interface AppSettings {
   whisper_model: string
   daily_new_limit: number
+  conversation_auto_stop: boolean
+  conversation_auto_stop_seconds: number
   azure_configured: boolean
   azure_speech_region: string
   azure_key_masked: string | null

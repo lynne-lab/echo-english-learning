@@ -1939,6 +1939,51 @@ kbd {
   border-bottom: 0;
 }
 
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.settings-toggle input[type='checkbox'] {
+  appearance: none;
+  flex-shrink: 0;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.settings-toggle input[type='checkbox']::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.settings-toggle input[type='checkbox']:checked {
+  background: var(--accent);
+}
+
+.settings-toggle input[type='checkbox']:checked::after {
+  transform: translateX(16px);
+}
+
 .settings-label {
   color: var(--muted);
   flex-shrink: 0;
