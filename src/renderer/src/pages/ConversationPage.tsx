@@ -184,6 +184,9 @@ export default function ConversationPage(): ReactElement {
   const [playingId, setPlayingId] = useState<string | null>(null)
   const [ttsFallback, setTtsFallback] = useState(false)
   const [subtitlesOn, setSubtitlesOn] = useState(false)
+  const [revealedTurnIds, setRevealedTurnIds] = useState<Set<string>>(
+    () => new Set()
+  )
   const [expandedDrill, setExpandedDrill] = useState<number | null>(null)
   const [drillRecording, setDrillRecording] = useState<number | null>(null)
   const [drillBusy, setDrillBusy] = useState<number | null>(null)
@@ -226,6 +229,7 @@ export default function ConversationPage(): ReactElement {
     setHintSuppressed(false)
     setPlayingId(null)
     setSubtitlesOn(false)
+    setRevealedTurnIds(new Set())
     setDrillResults({})
     setExpandedDrill(null)
     api
@@ -744,7 +748,16 @@ export default function ConversationPage(): ReactElement {
               className={`btn btn-small talk-subtitle-toggle${
                 subtitlesOn ? ' active' : ''
               }`}
-              onClick={() => setSubtitlesOn((value) => !value)}
+              onClick={() => {
+                if (subtitlesOn) {
+                  // "隐藏字幕" hides every subtitle, including ones revealed
+                  // individually from a message bubble.
+                  setSubtitlesOn(false)
+                  setRevealedTurnIds(new Set())
+                } else {
+                  setSubtitlesOn(true)
+                }
+              }}
               aria-pressed={subtitlesOn}
               title="AI 字幕默认隐藏，点这里显示或隐藏"
             >
@@ -829,7 +842,9 @@ export default function ConversationPage(): ReactElement {
                       </div>
                     ) : null}
                     <div className="talk-msg-body">
-                      {turn.role === 'assistant' && !subtitlesOn ? (
+                      {turn.role === 'assistant' &&
+                      !subtitlesOn &&
+                      !revealedTurnIds.has(turn.id) ? (
                         <div className="talk-bubble talk-bubble-hidden">
                           <span className="talk-hidden-label">
                             <Volume2 size={14} /> AI 语音回复
@@ -837,7 +852,13 @@ export default function ConversationPage(): ReactElement {
                           <button
                             type="button"
                             className="talk-reveal"
-                            onClick={() => setSubtitlesOn(true)}
+                            onClick={() =>
+                              setRevealedTurnIds((previous) => {
+                                const next = new Set(previous)
+                                next.add(turn.id)
+                                return next
+                              })
+                            }
                           >
                             显示字幕
                           </button>
