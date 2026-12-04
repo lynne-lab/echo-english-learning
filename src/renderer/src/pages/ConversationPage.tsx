@@ -220,6 +220,10 @@ export default function ConversationPage(): ReactElement {
   const drillAutoStopRef = useRef<number | null>(null)
   const drillSentenceRef = useRef('')
   const lastSpokenTextRef = useRef('')
+  // Invalidates pending play() promises so an interrupted request does not
+  // trigger the system-voice fallback over the next reply.
+  const playTokenRef = useRef(0)
+  const autoSpeakTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     api
@@ -286,11 +290,17 @@ export default function ConversationPage(): ReactElement {
       .reverse()
       .find((turn) => turn.role === 'assistant')
     if (!last) return
-    const timer = window.setTimeout(() => {
+    autoSpeakTimerRef.current = window.setTimeout(() => {
+      autoSpeakTimerRef.current = null
       autoSpokenRef.current = conversation.id
       playTurn(last)
     }, 450)
-    return () => window.clearTimeout(timer)
+    return () => {
+      if (autoSpeakTimerRef.current !== null) {
+        window.clearTimeout(autoSpeakTimerRef.current)
+        autoSpeakTimerRef.current = null
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversation?.id, conversation?.status])
 
@@ -323,6 +333,11 @@ export default function ConversationPage(): ReactElement {
   }, [])
 
   function stopAllAudio(): void {
+    playTokenRef.current += 1
+    if (autoSpeakTimerRef.current !== null) {
+      window.clearTimeout(autoSpeakTimerRef.current)
+      autoSpeakTimerRef.current = null
+    }
     lastSpokenTextRef.current = ''
     const audio = audioRef.current
     if (audio) {
@@ -341,6 +356,9 @@ export default function ConversationPage(): ReactElement {
   function fallbackSpeak(text: string): void {
     try {
       if (!('speechSynthesis' in window) || !text.trim()) return
+      const audio = audioRef.current
+      // Never talk over neural audio that is actually playing.
+      if (audio && !audio.paused && !audio.error) return
       const utterance = new SpeechSynthesisUtterance(text)
       utterance.lang = 'en-US'
       utterance.rate = 0.95
@@ -366,13 +384,23 @@ export default function ConversationPage(): ReactElement {
     } catch {
       /* ignore */
     }
+    const token = ++playTokenRef.current
     lastSpokenTextRef.current = turn.role === 'user' ? '' : turn.text
+    audio.pause()
     audio.src = api.conversationTurnAudioUrl(conversation.id, turn.id)
     void audio
       .play()
-      .then(() => setPlayingId(turn.id))
-      .catch(() => {
+      .then(() => {
+        if (token === playTokenRef.current) setPlayingId(turn.id)
+      })
+      .catch((playError: unknown) => {
+        if (token !== playTokenRef.current) return
         setPlayingId(null)
+        // Switching sources aborts the previous play() with AbortError; that
+        // is not a TTS failure and must not start the system voice.
+        if ((playError as { name?: string } | null)?.name === 'AbortError') {
+          return
+        }
         if (turn.role !== 'user') fallbackSpeak(turn.text)
       })
   }
@@ -392,13 +420,21 @@ export default function ConversationPage(): ReactElement {
     } catch {
       /* ignore */
     }
+    const token = ++playTokenRef.current
     lastSpokenTextRef.current = sentence
+    audio.pause()
     audio.src = api.conversationTtsUrl(conversation.id, sentence)
     void audio
       .play()
-      .then(() => setPlayingId(key))
-      .catch(() => {
+      .then(() => {
+        if (token === playTokenRef.current) setPlayingId(key)
+      })
+      .catch((playError: unknown) => {
+        if (token !== playTokenRef.current) return
         setPlayingId(null)
+        if ((playError as { name?: string } | null)?.name === 'AbortError') {
+          return
+        }
         fallbackSpeak(sentence)
       })
   }
@@ -422,13 +458,21 @@ export default function ConversationPage(): ReactElement {
     } catch {
       /* ignore */
     }
+    const token = ++playTokenRef.current
     lastSpokenTextRef.current = sentence
+    audio.pause()
     audio.src = api.conversationTtsUrl(conversation.id, sentence)
     void audio
       .play()
-      .then(() => setPlayingId(key))
-      .catch(() => {
+      .then(() => {
+        if (token === playTokenRef.current) setPlayingId(key)
+      })
+      .catch((playError: unknown) => {
+        if (token !== playTokenRef.current) return
         setPlayingId(null)
+        if ((playError as { name?: string } | null)?.name === 'AbortError') {
+          return
+        }
         fallbackSpeak(sentence)
       })
   }
@@ -1209,6 +1253,9 @@ export default function ConversationPage(): ReactElement {
         className="audio-element"
         onEnded={() => setPlayingId(null)}
         onError={() => {
+          const audio = audioRef.current
+          // Switching the source aborts the load; that is not a TTS failure.
+          if (audio?.error?.code === 1) return
           setPlayingId(null)
           if (lastSpokenTextRef.current) {
             fallbackSpeak(lastSpokenTextRef.current)
