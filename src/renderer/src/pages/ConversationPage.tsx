@@ -1,4 +1,14 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import {
+  Children,
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode
+} from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -18,28 +28,55 @@ import {
   Wand2
 } from 'lucide-react'
 import { api } from '../api'
+import Modal from '../components/Modal'
 import { useToast } from '../components/Toast'
+import WordPanel from '../components/WordPanel'
 import type {
   Conversation,
   ConversationTurn,
+  DictionaryEntry,
   DrillResult,
   TurnFeedback
 } from '../types'
-import { errorMessage, formatDate } from '../utils'
+import { errorMessage, formatDate, speakWord, stripWord } from '../utils'
 
-const markdownComponents: Components = {
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      title={href}
-      onClick={(event) => {
-        event.preventDefault()
-        if (href) window.open(href, '_blank')
-      }}
-    >
-      {children}
-    </a>
+/** Turn English words into buttons that open the dictionary panel. */
+function tokenizeWords(
+  text: string,
+  onWord: (word: string) => void
+): ReactNode {
+  return text.split(/([A-Za-z][A-Za-z'’-]*)/g).map((part, index) =>
+    /^[A-Za-z]/.test(part) ? (
+      <button
+        type="button"
+        className="word-token"
+        key={index}
+        onClick={() => onWord(part)}
+        title="点击查词并加入生词本"
+      >
+        {part}
+      </button>
+    ) : (
+      <span key={index}>{part}</span>
+    )
   )
+}
+
+function clickableChildren(
+  children: ReactNode,
+  onWord: (word: string) => void
+): ReactNode {
+  return Children.map(children, (child, index) => {
+    if (typeof child === 'string') {
+      return <Fragment key={index}>{tokenizeWords(child, onWord)}</Fragment>
+    }
+    if (Array.isArray(child)) {
+      return (
+        <Fragment key={index}>{clickableChildren(child, onWord)}</Fragment>
+      )
+    }
+    return child
+  })
 }
 
 const LEVEL_LABELS: Record<string, string> = {
@@ -196,6 +233,11 @@ export default function ConversationPage(): ReactElement {
   const [drillSeconds, setDrillSeconds] = useState(0)
   const [drillResults, setDrillResults] = useState<Record<number, DrillResult>>({})
   const [drillErrors, setDrillErrors] = useState<Record<number, string>>({})
+  const [selectedWord, setSelectedWord] = useState<string | null>(null)
+  const [dictEntry, setDictEntry] = useState<DictionaryEntry | null>(null)
+  const [dictLoading, setDictLoading] = useState(false)
+  const [wordAdded, setWordAdded] = useState(false)
+  const [wordAdding, setWordAdding] = useState(false)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
@@ -224,6 +266,7 @@ export default function ConversationPage(): ReactElement {
   // trigger the system-voice fallback over the next reply.
   const playTokenRef = useRef(0)
   const autoSpeakTimerRef = useRef<number | null>(null)
+  const lookupSeqRef = useRef(0)
 
   useEffect(() => {
     api
@@ -369,6 +412,98 @@ export default function ConversationPage(): ReactElement {
       push('语音朗读失败', 'error')
     }
   }
+
+  const closeWordPanel = (): void => {
+    lookupSeqRef.current += 1
+    setSelectedWord(null)
+    setDictEntry(null)
+    setDictLoading(false)
+    setWordAdded(false)
+    setWordAdding(false)
+  }
+
+  const handleWordClick = useCallback(async (raw: string): Promise<void> => {
+    const word = stripWord(raw)
+    if (!word) return
+    const seq = lookupSeqRef.current + 1
+    lookupSeqRef.current = seq
+    setSelectedWord(word)
+    setDictEntry(null)
+    setDictLoading(true)
+    setWordAdded(false)
+    setWordAdding(false)
+    try {
+      const entry = await api.lookup(word)
+      if (lookupSeqRef.current !== seq) return
+      setDictEntry(entry)
+      setWordAdded(Boolean(entry.in_wordbook))
+    } catch {
+      if (lookupSeqRef.current === seq) setDictEntry(null)
+    } finally {
+      if (lookupSeqRef.current === seq) setDictLoading(false)
+    }
+  }, [])
+
+  const handleAddWord = async (): Promise<void> => {
+    if (!selectedWord || wordAdding) return
+    setWordAdding(true)
+    try {
+      const result = await api.addWord(selectedWord, null)
+      setWordAdded(true)
+      setDictEntry((previous) =>
+        previous
+          ? { ...previous, in_wordbook: true, word_id: result.id }
+          : previous
+      )
+      window.dispatchEvent(new Event('echo:review-changed'))
+      push(
+        result.created
+          ? `已加入生词本：${result.lemma}`
+          : `已在生词本：${result.lemma}`,
+        'success'
+      )
+    } catch (addError) {
+      push(errorMessage(addError), 'error')
+    } finally {
+      setWordAdding(false)
+    }
+  }
+
+  const markdownComponents = useMemo<Components>(() => {
+    const linked = (children: ReactNode): ReactNode =>
+      clickableChildren(children, handleWordClick)
+    return {
+      a: ({ href, children }) => (
+        <a
+          href={href}
+          title={href}
+          onClick={(event) => {
+            event.preventDefault()
+            if (href) window.open(href, '_blank')
+          }}
+        >
+          {children}
+        </a>
+      ),
+      p: ({ children }) => <p>{linked(children)}</p>,
+      li: ({ children }) => <li>{linked(children)}</li>,
+      strong: ({ children }) => <strong>{linked(children)}</strong>,
+      em: ({ children }) => <em>{linked(children)}</em>,
+      h1: ({ children }) => <h1>{linked(children)}</h1>,
+      h2: ({ children }) => <h2>{linked(children)}</h2>,
+      h3: ({ children }) => <h3>{linked(children)}</h3>,
+      h4: ({ children }) => <h4>{linked(children)}</h4>,
+      blockquote: ({ children }) => <blockquote>{linked(children)}</blockquote>,
+      td: ({ children }) => <td>{linked(children)}</td>,
+      th: ({ children }) => <th>{linked(children)}</th>,
+      code: ({ className, children }) =>
+        className ? (
+          <code className={className}>{children}</code>
+        ) : (
+          <code>{linked(children)}</code>
+        )
+    }
+  }, [handleWordClick])
 
   function playTurn(turn: ConversationTurn): void {
     if (!conversation) return
@@ -1062,6 +1197,9 @@ export default function ConversationPage(): ReactElement {
       ) : (
         <>
           <section className="panel talk-report">
+            <p className="hint talk-report-hint">
+              点击报告里的英文单词，可查看释义并加入生词本。
+            </p>
             <div className="review-markdown">
               <Markdown
                 remarkPlugins={[remarkGfm]}
@@ -1091,7 +1229,9 @@ export default function ConversationPage(): ReactElement {
                   return (
                     <div className="talk-drill-row" key={`${sentence}-${index}`}>
                       <div className="talk-drill-main">
-                        <p className="talk-drill-sentence">{sentence}</p>
+                        <p className="talk-drill-sentence">
+                          {tokenizeWords(sentence, handleWordClick)}
+                        </p>
                         {focus ? <p className="hint">{focus}</p> : null}
                       </div>
                       <div className="talk-drill-actions">
@@ -1233,7 +1373,7 @@ export default function ConversationPage(): ReactElement {
                         : '提示'}
                   </span>
                   <p>
-                    {turn.text}
+                    {tokenizeWords(turn.text, handleWordClick)}
                     {turn.role === 'hint' && turn.meta.chinese ? (
                       <span className="talk-transcript-note">
                         {' '}
@@ -1247,6 +1387,22 @@ export default function ConversationPage(): ReactElement {
           </details>
         </>
       )}
+
+      <Modal open={selectedWord !== null} title="查词" onClose={closeWordPanel}>
+        <WordPanel
+          embedded
+          word={selectedWord}
+          entry={dictEntry}
+          loading={dictLoading}
+          added={wordAdded}
+          adding={wordAdding}
+          onAdd={() => void handleAddWord()}
+          onSpeak={() => {
+            if (selectedWord) speakWord(selectedWord)
+          }}
+          onClose={closeWordPanel}
+        />
+      </Modal>
 
       <audio
         ref={audioRef}

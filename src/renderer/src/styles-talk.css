@@ -591,6 +591,10 @@
   padding: 20px 24px;
 }
 
+.talk-report-hint {
+  margin: 0 0 14px;
+}
+
 .talk-drill-panel {
   margin-top: 14px;
 }
